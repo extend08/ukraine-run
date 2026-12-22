@@ -1,13 +1,15 @@
 """Build Ukraine Run car meshes and the single ue_car paint/trim/lens atlas.
 
 Run python -B tools/unreal/car_detail.py after export_models.cjs. Only the
-fleet metadata is read, never an earlier copy of the meshes or texture.
+fleet metadata is read, never an earlier copy of the meshes or texture. The
+parking heights in fleet.json are matched to the ground.
 +X points out of the bonnet, +Y toward the right door, +Z up, in cm.
 """
 from pathlib import Path
 import json
 import math
 import struct
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -757,14 +759,26 @@ def build(idx,entry):
     return struct.pack("<4sI32sI",b"DRN1",1,b"ue_car",len(v))+v.tobytes()
 
 
+def settle(cars):
+    """Stand the cars of the sunken ATB forecourt on its floor, once."""
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+    from src.terrace import depth
+    for car in cars:
+        if car["lift"]>=0:
+            car["lift"]=round(car["lift"]-depth(car["x"],car["y"]),3)
+
+
 def main():
-    fleet=json.loads((DATA/"fleet.json").read_text(encoding="utf8"))["cars"]
+    data=json.loads((DATA/"fleet.json").read_text(encoding="utf8"))
+    fleet=data["cars"]
     assert len(fleet)==len(PALETTE)
     meshes=[build(i,car) for i,car in enumerate(fleet)]
     out=atlas()
     out.save(DATA/"Textures/ue_car.png")
     for car,mesh in zip(fleet,meshes):
         (DATA/car['file']).write_bytes(mesh)
+    settle(fleet)
+    (DATA/"fleet.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf8")
     print(len(meshes),"cars",sum((len(m)-44)//108 for m in meshes),"triangles, all 144 wheel batches of",WHEEL_TRIS,"verified")
 
 

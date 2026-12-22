@@ -5,7 +5,7 @@ import * as T from 'three';
 // hand-placed outside the carriageways and the pedestrian route centrelines.
 const bays = [
   // 6-й Вечірній провулок, front and rear yards of Дунайська, 45.
-  [1848.9,326,-1.282,0x5c8194,'square'],
+  [1847,327,-1.282,0x5c8194,'square'],
   [1845.4,337,-1.275,0xa34532,'round'],
   [1843.1,344.6,1.855,0xdacba3,'tavria'],
   [1871.1,348.5,-1.28,0x5d816c,'samara'],
