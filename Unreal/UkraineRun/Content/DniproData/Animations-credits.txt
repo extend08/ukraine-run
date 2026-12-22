@@ -1,0 +1,24 @@
+Animations and effects used in Ukraine Run 0.19
+
+Game Animation Sample Project (UE 5.7) by Epic Games, from Fab (free).
+  Locomotion (Neutral and Relaxed walk, jog and sprint loops, starts, stops,
+  turns on the spot, idles and idle breaks, the bench sitting loop)
+  retargeted onto the MetaHuman
+  skeleton with Epic's RTG_UEFN_to_Metahuman_nrw (Tools/gasp_retarget.py).
+  Epic Games content, licensed for use in Unreal Engine projects under the
+  Unreal Engine EULA / Fab terms.
+
+Lyra Starter Game (UE 5.7) by Epic Games, from Fab (free).
+  Pistol idle (hip and sights), fire, reload and equip clips retargeted
+  onto the MetaHuman skeleton (Tools/lyra_retarget.py). Epic Games content,
+  licensed for use in Unreal Engine projects under the Unreal Engine EULA /
+  Fab terms.
+
+Universal Animation Library by Quaternius (CC0): punches, hits, cower,
+talking, the seated driving loop (see Plants-CC0.txt / Weapons-credits.txt).
+
+Niagara Examples Pack (UE 5.7) by Epic Games, from Fab (free).
+  Muzzle flash with shell ejection, bullet tracer, concrete, metal, glass
+  and wood impacts, spark bursts, smoke plume, fire and gravel footsteps,
+  spawned at runtime by UArcadeFX. Epic Games content, licensed for use in
+  Unreal Engine projects under the Unreal Engine EULA / Fab terms.

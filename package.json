@@ -1,0 +1,16 @@
+{
+  "name": "ukraine-run",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ukraine Run — BAM and Sotsmisto, NWN:EE and offline WebGL",
+  "scripts": {
+    "build": "node preview/build.cjs",
+    "test": "node preview/check.cjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.25.11",
+    "playwright-core": "^1.56.1",
+    "three": "^0.180.0"
+  }
+}

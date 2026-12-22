@@ -1,0 +1,15 @@
+Ukraine Run 0.17 / fights
+
+Makarov PM model: "Makarov PM" by Martin Trafas (@TinoD2), Creative Commons
+Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/),
+https://sketchfab.com/3d-models/dbf03ce95c834cb7b07edba799dcd46a
+Changes: table, stand, suppressor and sight mount removed; turned to the
+bore axis, scaled to 161 mm, albedo darkened, converted.
+
+Gunshots (Bersa .380 and Walther PPQ 9 mm, near and far): The Free Firearm
+Sound Library, CC0, https://opengameart.org/content/the-free-firearm-sound-library
+Trimmed to 1.8 s, mono, 24 kHz.
+
+Punches, pistol aim/shot/reload, hits, crouch and talking: Universal
+Animation Library (Standard) by Quaternius, CC0, https://quaternius.com,
+retargeted onto the MetaHumans.

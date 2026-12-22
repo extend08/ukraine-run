@@ -1,0 +1,85 @@
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#182330;color:white;font:15px 'Segoe UI',Arial,sans-serif;user-select:none}
+[hidden]{display:none!important}#stage,#shade,#loading,#mapOverlay{position:absolute;inset:0}
+#stage canvas{display:block;touch-action:none}
+#shade{pointer-events:none;background:linear-gradient(#0914224a,transparent 25%,transparent 66%,#0d111830 85%,#090e196e)}
+header,#task,#radar,#instruments,#controls,#direction,#alert,small{position:absolute}
+header{left:3vw;top:4vh;pointer-events:none;text-shadow:0 2px 10px #192c3e77}
+#brand,.loader{font:italic 1000 clamp(22px,2.4vw,43px)/1 'Arial Black',Arial;letter-spacing:-1.5px;display:flex;align-items:center;gap:10px}
+#brand svg{width:1.34em;filter:drop-shadow(0 2px 5px #35445544)}
+i,em,#city b{color:#ffb72d}#city{font-size:11px;font-weight:800;letter-spacing:1.8px;margin:9px 0 0 2px}#city b{padding:0 5px}
+#task{top:4vh;right:3vw;min-width:245px;max-width:32vw;padding:17px 20px 15px;background:linear-gradient(120deg,#0f1a27eb,#121c29cb);border-top:2px solid #ffb631;border-radius:3px 3px 9px 9px;box-shadow:0 6px 22px #111b292f;backdrop-filter:blur(10px)}
+.eyebrow,.row,.action,#controls,#controls>span,#controls button,.mapActions{display:flex;align-items:center;gap:8px}
+.eyebrow{font-size:11px;font-weight:800;letter-spacing:1.3px;color:#ffc153}
+.diamond{width:9px;height:9px;transform:rotate(45deg);background:#ffb834;box-shadow:0 0 12px #ffae187c}
+#money{margin-left:auto;color:#b8e6de;letter-spacing:.1px}
+.title{font-weight:700;font-size:19px;margin:9px 0 4px;line-height:1.18}
+.row{font-weight:600;color:#c4d3de;font-size:13px;justify-content:space-between}
+button{font:inherit;cursor:pointer;color:inherit;padding:0;border:0;background:none}
+button:focus-visible{outline:2px solid #ffc03d;outline-offset:3px}
+button:hover{color:#ffbe48}.action{font-size:13px;font-weight:600;margin-top:12px}
+kbd{font:700 12px/1.2 'Segoe UI',sans-serif;display:inline-block;min-width:21px;text-align:center;padding:3px 5px;background:#e5edff17;border:1px solid #ecf5ff65;border-radius:4px}
+#radar{bottom:5vh;left:3vw;width:clamp(150px,14.4vw,230px);text-align:center}
+#radarBtn{display:block;border-radius:50%;width:100%;overflow:hidden;border:3px solid #ebf5ffdc;box-shadow:0 4px 20px #0c162777}
+#mini{width:100%;display:block}
+#street{text-shadow:0 1px 7px #050c16,0 2px 3px #0a1424;margin:10px -34px 0;font-weight:700;font-size:15px}
+#controls{bottom:4.7vh;left:50%;transform:translateX(-50%);white-space:nowrap;background:#111a26ce;border-radius:8px;padding:10px 14px;gap:12px;font-size:12px;font-weight:600}
+#controls button,#controls>span{gap:5px}
+#sound svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#sound.muted{opacity:.5;text-decoration:line-through}small{font-size:10px;left:3vw;bottom:1.35vh;color:#fff9;text-shadow:0 1px 3px #0007}
+#instruments{bottom:5.5vh;right:3vw;text-align:right;transform:skew(-8deg);text-shadow:0 3px 14px #111827a8;min-width:176px}
+.machine{font-size:13px;font-weight:900;letter-spacing:1.2px}
+#kmh{font:900 clamp(62px,6vw,94px)/1 Arial;letter-spacing:-4px}
+.unit{font:800 13px Arial;padding-left:9px;letter-spacing:1px}
+#meter{margin-top:6px;display:flex;height:9px;gap:3px}
+#meter b{flex:1;background:#e1e8ef55;transform:skew(-18deg)}
+#meter b.lit{background:#ffb228}#meter b.lit:nth-child(n+17){background:#ff6237}
+#alert{top:15%;left:50%;transform:translateX(-50%);background:#111c29eb;box-shadow:inset 3px 0 #ffb537;padding:12px 19px;border-radius:3px;font-weight:600;opacity:0;transition:opacity .2s;pointer-events:none}
+#direction{top:5vh;left:50%;margin-left:-21px;width:42px;height:42px;border:1px solid #fff6;border-radius:50%;background:#0d1d2e99;box-shadow:0 2px 12px #22324222;display:grid;place-items:center}
+#direction svg{height:32px;fill:#ffbc3a}
+#mapOverlay,#loading{background:#0b121dd9;display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px)}
+#loading{background:#192937;gap:18px;flex-direction:column;z-index:10}
+.loader{font-size:clamp(34px,5vw,80px)}#loadText{max-width:80vw;text-align:center;font-weight:600;color:#d1e2eb}
+.sheet{background:#142230;display:flex;width:min(94vw,1150px);height:min(92vh,805px);position:relative;border:1px solid #daeafa24;box-shadow:0 30px 90px #060e1688;border-radius:14px;overflow:hidden}
+.mapSide{width:32%;display:flex;flex-direction:column;gap:12px;padding:26px 22px 20px}
+h1{font-size:clamp(22px,2.2vw,31px);letter-spacing:-1px;line-height:1.1;margin:3px 0 6px}
+#places{overflow:auto;flex:1;scrollbar-width:thin;scrollbar-color:#839ab066 transparent}
+#places button{display:flex;align-items:center;text-align:left;width:100%;border-radius:6px;font-size:14px;font-weight:600;padding:8px 7px;gap:10px}
+#places button span{min-width:24px;font:700 12px 'Consolas',monospace;color:#94aab9}
+#places button.active{background:#ffc14a;color:#14202c}#places button.active span{color:inherit}
+.mapActions{align-items:stretch;flex-direction:column;gap:5px}
+.mapActions button{border-radius:5px;padding:9px 3px;font-weight:700;font-size:14px}
+#go{background:#ffb837;color:#152337}#go:hover{background:#ffd281}
+#travel{background:#253748}
+.mapPane{flex:1;display:grid;place-items:center;background:#192d36;position:relative;min-width:0}
+#map{width:100%;height:100%;object-fit:contain;position:absolute;cursor:crosshair}
+#mapLegend{position:absolute;bottom:0;left:0;background:#101c28e6;color:#ffbf48;font-weight:700;font-size:12px;padding:7px 12px}
+#mapLegend span{font-weight:400;color:#c0d3dc}
+#mapLegend a{color:inherit;text-decoration:none}#mapLegend a:hover{text-decoration:underline}
+#close{position:absolute;right:15px;top:15px;background:#0c1624c9;border-radius:50%;width:40px;height:40px;font:26px Arial}
+@media(max-width:1320px){#controls{max-width:58vw;flex-wrap:wrap;justify-content:center;gap:7px 12px}}
+@media(max-width:1060px){#controls{gap:8px;padding:8px 10px;font-size:11px}#controls>span:nth-child(2){display:none}#instruments{min-width:120px}#task{min-width:220px}#radar{width:132px}#street{font-size:13px}}
+@media(max-width:800px){#controls{bottom:2vh;max-width:97vw;width:max-content}#radar,#instruments{bottom:16vh}header{top:2.5vh}#task{top:2.5vh;padding:12px;min-width:180px}.mapSide{padding:12px;width:42%}#places button{font-size:12px}#direction{display:none}#city{font-size:9px}small{display:none}}
+
+#rear[aria-pressed=true]{color:#ffbf48}
+body.clear :is(header,#radar,#task,#alert,#instruments,#shade,#controls,#direction){display:none}
+@media(max-width:1410px){#controls{max-width:61vw;flex-wrap:wrap;justify-content:center;gap:7px 12px}}
+@media(max-width:800px){#controls{max-width:97vw}}
+
+#tour{color:#ffcd69}
+#tour+.action{margin-top:7px}
+#task{max-width:min(33vw,335px)}
+#mapLegend{display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:100%;font-size:11px}
+#options{position:absolute;inset:0;z-index:4;background:#0b121dbd;display:grid;place-items:center;backdrop-filter:blur(6px)}
+#options section{width:min(92vw,425px);max-height:94vh;overflow:auto;padding:26px;background:#142230;border:1px solid #daeafa24;border-radius:12px;box-shadow:0 20px 90px #0715209c}
+#options h1{margin:12px 0 22px}
+#options label,.prefsActions{display:flex;align-items:center;justify-content:space-between;gap:10px;font-weight:600}
+#options label.toggle{justify-content:flex-start;font-size:14px;margin-bottom:21px}
+#options output{font-size:14px;color:#ffbf48;font-variant-numeric:tabular-nums}
+#options input{accent-color:#ffb837;cursor:pointer;margin:0}
+#options input[type=range]{width:100%;margin:7px 0 17px}
+#options input[type=checkbox]{width:17px;height:17px}
+#options p{color:#c4d3de;font-size:13px;line-height:1.65}
+.prefsActions{margin-top:24px}#defaults{font-size:14px;color:#c4d3de}
+#done{padding:10px 18px;border-radius:5px;background:#ffb837;color:#152337}
+@media(min-width:801px){#controls{max-width:61vw;width:max-content;justify-content:center;flex-wrap:wrap;gap:6px 9px}}
+@media(min-width:1220px) and (max-width:1490px){#controls{font-size:11px;gap:7px;padding:9px 10px}#controls button,#controls>span{gap:4px}}

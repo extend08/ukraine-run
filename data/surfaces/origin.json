@@ -1,0 +1,134 @@
+{
+  "whitewashed_brick": {
+    "page": "https://polyhaven.com/a/whitewashed_brick",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/whitewashed_brick/whitewashed_brick_diff_1k.jpg",
+    "sha256": "a2cb551d73a4488cc5816c1ca48e9114875d8c2f3f0f39947b6dfcd913d792f3",
+    "license": "CC0-1.0"
+  },
+  "brick_wall_09": {
+    "page": "https://polyhaven.com/a/brick_wall_09",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brick_wall_09/brick_wall_09_diff_1k.jpg",
+    "sha256": "7d42d3c1de8cd5c37cae15644e733040e7165ec7ee961fc9a8656271409d6e4b",
+    "license": "CC0-1.0"
+  },
+  "asphalt_02": {
+    "page": "https://polyhaven.com/a/asphalt_02",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_02/asphalt_02_diff_1k.jpg",
+    "sha256": "1aa5ce99f58a625c71d48cfc3e68b65ca85ccb00f39e045c0a928608a0ea25ed",
+    "license": "CC0-1.0"
+  },
+  "concrete_pavement_02": {
+    "page": "https://polyhaven.com/a/concrete_pavement_02",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_pavement_02/concrete_pavement_02_diff_1k.jpg",
+    "sha256": "e129ee6b59b6ed7f65b4c4c5ba9eb583d13d040ec26bef5d5d4e0080fe342e7a",
+    "license": "CC0-1.0"
+  },
+  "leafy_grass": {
+    "page": "https://polyhaven.com/a/leafy_grass",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/leafy_grass/leafy_grass_diff_1k.jpg",
+    "sha256": "cfa40bc9d9417d1852db8753a8d5917f110c40101179f63543c382e39bc05e4a",
+    "license": "CC0-1.0"
+  },
+  "grey_plaster_02": {
+    "page": "https://polyhaven.com/a/grey_plaster_02",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/grey_plaster_02/grey_plaster_02_diff_1k.jpg",
+    "sha256": "c455b6513a37908480eedd59f697719649aca97d3c76525718a77d7d600e2d22",
+    "license": "CC0-1.0"
+  },
+  "painted_concrete": {
+    "page": "https://polyhaven.com/a/painted_concrete",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_concrete/painted_concrete_diff_1k.jpg",
+    "sha256": "eac7181921fdafb99aa46be75b664b32387c203e11e11b69ef352ad2aaae1203",
+    "license": "CC0-1.0"
+  },
+  "corrugated_iron_02": {
+    "page": "https://polyhaven.com/a/corrugated_iron_02",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/corrugated_iron_02/corrugated_iron_02_diff_1k.jpg",
+    "sha256": "7a7b43099d015c1b08ebb175da5965caeae44b86de65a727b3fffa20a7c69a93",
+    "license": "CC0-1.0"
+  },
+  "long_white_tiles": {
+    "page": "https://polyhaven.com/a/long_white_tiles",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/long_white_tiles/long_white_tiles_diff_1k.jpg",
+    "sha256": "0aa70e14117e9b1fbf726868675f6afa8fd62a2691f7ba3964f47796df06cd9c",
+    "license": "CC0-1.0"
+  },
+  "blue_plaster_weathered": {
+    "page": "https://polyhaven.com/a/blue_plaster_weathered",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/blue_plaster_weathered/blue_plaster_weathered_diff_1k.jpg",
+    "sha256": "76a149dc21c5e53db9a61e7d65e9398fbaa217f9e75b4206695e32a05dc1e2d3",
+    "license": "CC0-1.0"
+  },
+  "white_stucco": {
+    "page": "https://polyhaven.com/a/white_stucco",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/white_stucco/white_stucco_diff_1k.jpg",
+    "sha256": "5f2d11f5675ffe679155d8e38ed8eaa9b9972126675641e4977c8a4f905f276b",
+    "license": "CC0-1.0"
+  },
+  "concrete_floor_worn_001": {
+    "page": "https://polyhaven.com/a/concrete_floor_worn_001",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_worn_001/concrete_floor_worn_001_diff_1k.jpg",
+    "sha256": "6e40c0fc908f4d66431836f5abe203f3a4eb064e88824378a91a46a26e2f464c",
+    "license": "CC0-1.0"
+  },
+  "dirty_concrete": {
+    "page": "https://polyhaven.com/a/dirty_concrete",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dirty_concrete/dirty_concrete_diff_1k.jpg",
+    "sha256": "322c588a5e883c27743c9555833ca3c4e95fbb20796a81559bb082a94569ce2c",
+    "license": "CC0-1.0"
+  },
+  "rubble": {
+    "page": "https://polyhaven.com/a/rubble",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rubble/rubble_diff_1k.jpg",
+    "sha256": "a656a0692138c045c9707933cf0551559b316b817e90089abf12b6ba76e5e779",
+    "license": "CC0-1.0"
+  },
+  "rusty_painted_metal": {
+    "page": "https://polyhaven.com/a/rusty_painted_metal",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_painted_metal/rusty_painted_metal_diff_1k.jpg",
+    "sha256": "b086937b45c3628116a838363364a29bd3c5d2542cff906ec1d92d681ee80e15",
+    "license": "CC0-1.0"
+  },
+  "weathered_peeling_timber": {
+    "page": "https://polyhaven.com/a/weathered_peeling_timber",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/weathered_peeling_timber/weathered_peeling_timber_diff_1k.jpg",
+    "sha256": "d646fa8f29c01282b2af61d757659b9f159f337de213c1a234816233973466d0",
+    "license": "CC0-1.0"
+  },
+  "rusty_metal_02": {
+    "page": "https://polyhaven.com/a/rusty_metal_02",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusty_metal_02/rusty_metal_02_diff_1k.jpg",
+    "sha256": "adaf094391518b6afe787a123942110aa88ef521c844f970b124420f5ed5d3d9",
+    "license": "CC0-1.0"
+  },
+  "rusted_shutter": {
+    "page": "https://polyhaven.com/a/rusted_shutter",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rusted_shutter/rusted_shutter_diff_1k.jpg",
+    "sha256": "32f33d87bbe514c4c087a739ad4dd1d28433dad8238de0ba655739da6450b29d",
+    "license": "CC0-1.0"
+  },
+  "damaged_plaster": {
+    "page": "https://polyhaven.com/a/damaged_plaster",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/damaged_plaster/damaged_plaster_diff_1k.jpg",
+    "sha256": "391649dbb391c978b0d95cdd2351617fe3b7a577e432b94171208e576c9b2c63",
+    "license": "CC0-1.0"
+  },
+  "rough_plaster_brick_04": {
+    "page": "https://polyhaven.com/a/rough_plaster_brick_04",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/rough_plaster_brick_04/rough_plaster_brick_04_diff_1k.jpg",
+    "sha256": "8c65297349a9ba1f820a271f2c37994c68d7e393ff54c308fd9bfc1f8bc4641f",
+    "license": "CC0-1.0"
+  },
+  "asphalt_03": {
+    "page": "https://polyhaven.com/a/asphalt_03",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/asphalt_03/asphalt_03_diff_1k.jpg",
+    "sha256": "95ad02e2631c41cf9fdd6a37596cf75adb4fb8a8b6880567cc78ed1c41dc5681",
+    "license": "CC0-1.0"
+  },
+  "brown_mud_leaves_01": {
+    "page": "https://polyhaven.com/a/brown_mud_leaves_01",
+    "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/brown_mud_leaves_01/brown_mud_leaves_01_diff_1k.jpg",
+    "sha256": "c598c555f13cd5328409fd5e2a45496a26e319e52299e3959042f1449c2f1b06",
+    "license": "CC0-1.0"
+  }
+}

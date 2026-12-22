@@ -1,0 +1,17 @@
+Plants in Ukraine Run 0.15 are Poly Haven models, licensed CC0 (public domain):
+https://polyhaven.com/license . Imported as glTF 2K, with new LODs and one shared
+foliage material (Tools/plants_import.py).
+
+Grass Medium 01 (grass_medium_01), by Rob Tuytel, Rico Cilliers, https://polyhaven.com/a/grass_medium_01
+Grass Medium 02 (grass_medium_02), by Rico Cilliers, https://polyhaven.com/a/grass_medium_02
+Weed Plant 02 (weed_plant_02), by Rob Tuytel, Rico Cilliers, https://polyhaven.com/a/weed_plant_02
+Nettle Plant (nettle_plant), by Rob Tuytel, Rico Cilliers, https://polyhaven.com/a/nettle_plant
+Dandelion 01 (dandelion_01), by Rob Tuytel, Rico Cilliers, https://polyhaven.com/a/dandelion_01
+Flower Gazania (flower_gazania), by James Ray Cock, Jenelle van Heerden, https://polyhaven.com/a/flower_gazania
+Flower Ursinia (flower_ursinia), by Jenelle van Heerden, Rico Cilliers, https://polyhaven.com/a/flower_ursinia
+Celandine 01 (celandine_01), by Rob Tuytel, Rico Cilliers, https://polyhaven.com/a/celandine_01
+Shrub 03 (shrub_03), by Rico Cilliers, https://polyhaven.com/a/shrub_03
+Shrub 04 (shrub_04), by Rico Cilliers, https://polyhaven.com/a/shrub_04
+
+The driving animation is from the Universal Animation Library (Standard) by Quaternius,
+CC0, https://quaternius.com . Retargeted onto the MetaHuman body (Tools/hero_retarget.py).

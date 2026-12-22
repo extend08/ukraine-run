@@ -1,0 +1,59 @@
+# Python and Node
+.venv/
+node_modules/
+__pycache__/
+preview/bundle.js
+
+# Build output and local experiments
+/build/
+/testscript/
+/tools/*
+!/tools/unreal/
+!/tools/mesh/
+/tools/mesh/*
+!/tools/mesh/render.py
+!/tools/module/
+/tools/module/*
+!/tools/module/test_package.py
+
+# Packed releases (kept outside git)
+/Dnipro-Run*
+/Dnipro-Compare.html
+/Ukraine-Run*
+/package/*
+!/package/Install-NWN.cmd
+!/package/Install-NWN.ps1
+!/package/START-UA.txt
+!/package/Materials-CC0.txt
+!/package/Three-LICENSE.txt
+
+# Source models and downloads. Only the OSM snapshot and the CC0 surfaces are public.
+/cars_src/
+/data/*
+!/data/city.json
+!/data/surfaces/
+
+# Unreal: code, settings and the project's own materials only.
+# MetaHuman, Epic samples and Quixel Megascans may ship inside a game, not as source files.
+/Unreal/*
+!/Unreal/UkraineRun/
+/Unreal/UkraineRun/*
+!/Unreal/UkraineRun/UkraineRun.uproject
+!/Unreal/UkraineRun/Start.cmd
+!/Unreal/UkraineRun/Run-Unreal.ps1
+!/Unreal/UkraineRun/README-UA.md
+!/Unreal/UkraineRun/MUSIC-UA.md
+!/Unreal/UkraineRun/Config/
+!/Unreal/UkraineRun/Source/
+!/Unreal/UkraineRun/Tools/
+!/Unreal/UkraineRun/Content/
+/Unreal/UkraineRun/Content/*
+!/Unreal/UkraineRun/Content/Dnipro/
+/Unreal/UkraineRun/Content/Dnipro/Lumen/
+!/Unreal/UkraineRun/Content/DniproData/
+/Unreal/UkraineRun/Content/DniproData/*
+!/Unreal/UkraineRun/Content/DniproData/*.txt
+!/Unreal/UkraineRun/Content/DniproData/*.json
+# Measured from Epic's animation samples.
+/Unreal/UkraineRun/Content/DniproData/gaits.json
+/Unreal/UkraineRun/Content/DniproData/gasp_clips.json

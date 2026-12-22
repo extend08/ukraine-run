@@ -1,0 +1,13 @@
+Cars in Ukraine Run 0.13 are based on these models from Sketchfab, licensed under
+Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Changes: re-oriented, scaled, partly decimated, recoloured and converted.
+
+"Vaz 2107" by Ford mondeo (@tnikita), https://sketchfab.com/3d-models/4315e4d4f2aa48a7afe22ae759931f23
+"VAZ 2109" by Ford mondeo (@tnikita), https://sketchfab.com/3d-models/cae567b477284a0c978da6e68d660200
+"Lada Niva" by Greg McKechnie (@mckechniegreg6), https://sketchfab.com/3d-models/26ebf5872bce4ff4ad2baee41882d6b2
+"low-poly Daewoo Lanos" by D_U (@DU1701), https://sketchfab.com/3d-models/537cf27c1f354cd79c4d990759d2da4c
+"Daewoo - Nexia\Cielo" by sMoKi (@vsevolod_smoki), https://sketchfab.com/3d-models/90006f59fd594d2b95f1469f651491f1
+"Mercedes-Benz E-class W124 (unfinished)" by OverLord (@San.Dro), https://sketchfab.com/3d-models/4b468dbe4b6d4ca994bc7066b90781e2
+"VW Golf 2" by Teofels (@teofels), https://sketchfab.com/3d-models/c9f47e2e291241d2a490adab1d1ca921
+"Renault Logan 2004" by Denis Petrushin (@goooddenis), https://sketchfab.com/3d-models/e4f9463f6e004b90bb977d12f6375b9c
+"Gaz 322132" by Ford mondeo (@tnikita), https://sketchfab.com/3d-models/48d9f765ae454cab9c527029f8b86a51

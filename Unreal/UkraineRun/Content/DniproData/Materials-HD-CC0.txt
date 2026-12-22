@@ -1,0 +1,37 @@
+Ukraine Run    /    HD surfaces
+
+Poly Haven (2K):
+Source assets under Creative Commons Zero 1.0 Universal
+https://polyhaven.com/license
+
+dkearth        https://polyhaven.com/a/forest_ground_04
+
+Quixel Megascans surfaces from Fab (https://www.fab.com), Standard License:
+dkroad         cracked_asphalt_sivodcfa_4k
+dkcourt        cracked_asphalt_vizbcj2_4k
+dkpath         dried_asphalt_tkdhffqaw_4k
+dkgrass        grass_patchy_pjvta0_4k
+dkmason        gray_brick_wall_ucelcacfw_4k
+dkstucco       cracked_painted_plaster_tlphcdbfw_4k
+dkcon          stained_concrete_wall_vcrhdja_4k
+dkpave         concrete_slab_pavement_vcigehr_4k
+
+Quixel Megascans 3D props (Fab, Standard License; "high" GLB, Nanite), by the bins and in the yards since 0.20:
+- Rusty Metal Barrel (ui1maewga) https://www.fab.com/listings/5f4c0800-6c8d-4945-8fdf-6855ab6a566d
+- Rusty Metal Barrel (tewscfuda) https://www.fab.com/listings/8defe8ec-f655-4e87-8fde-1689af94597c
+- Wooden Pallet (vh1icei) https://www.fab.com/listings/2f378c98-78f4-49cc-a45d-97b9b536efd6
+- Industrial Junkyard Storage Pallet Wood Tarp (xiwcfassc) https://www.fab.com/listings/90893ea5-4909-4694-9e1b-416162109836
+- Concrete Pipe (vilidio) https://www.fab.com/listings/e0991087-ff11-466d-a01c-0fde7998a36c
+- Concrete Barrier (sepsb) https://www.fab.com/listings/0f0cef28-61e0-463c-add3-c93e11f5130e
+- Military Trenches Sheet Metal Corrugated 02 (ydzmfhvs) https://www.fab.com/listings/5a72636f-0abb-426a-9e9e-03deae8f957d
+- Industrial Construction Bucket Metal Rusty 01 (xi5ref1) https://www.fab.com/listings/84f028e5-c402-4464-89da-8386afeb30d0
+Yards, garages and the market since 0.21 (same licence and source):
+- Historic Medieval Farm Log Pile S 01 (xg4lbews) https://www.fab.com/listings/3a772086-a54b-40ba-8cb1-a3b0d1bba50d
+- Urban Australian Desolation Wheelbarrow Metal Rusty (yjvbcgl) https://www.fab.com/listings/e426ab16-299e-4dbb-9fb4-9678882977b0
+- Rusty Metal Milk Churn (ukoschvbw) https://www.fab.com/listings/1449bfe0-d49d-494a-8786-4ab9b5963559
+- Plastic Crate (vifpcfpaw) https://www.fab.com/listings/d775c572-f1c8-4c06-8e8e-72c7bedd4ca6
+- Industrial Sawmill Storage Sack Jute Closed 01 (yc3obhuqx) https://www.fab.com/listings/25e6ae81-5510-4e53-9aff-8bf0a0c81fbd
+- Old Wooden Crate (xchoej3) https://www.fab.com/listings/c94e4a8b-cef5-4890-88db-974705a840a3
+- Plastic Container (tl1qfjnfa) https://www.fab.com/listings/9e2fc520-97a2-4b7c-ac21-cb8edd50f221
+- Industrial Abandoned Factory Radiator Metal Rusted (xesqaef) https://www.fab.com/listings/87b770bc-16f6-4f51-8ced-de7446631bd6
+- Rusty Jerrycan (vktifj1ga) https://www.fab.com/listings/d86bb145-a2a4-4087-a546-ccf06a2d1412
