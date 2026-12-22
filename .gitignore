@@ -2,30 +2,18 @@
 .venv/
 node_modules/
 __pycache__/
-preview/bundle.js
 
 # Build output and local experiments
 /build/
 /testscript/
 /tools/*
 !/tools/unreal/
-!/tools/mesh/
-/tools/mesh/*
-!/tools/mesh/render.py
-!/tools/module/
-/tools/module/*
-!/tools/module/test_package.py
 
 # Packed releases (kept outside git)
 /Dnipro-Run*
 /Dnipro-Compare.html
 /Ukraine-Run*
-/package/*
-!/package/Install-NWN.cmd
-!/package/Install-NWN.ps1
-!/package/START-UA.txt
-!/package/Materials-CC0.txt
-!/package/Three-LICENSE.txt
+/package/
 
 # Source models and downloads. Only the OSM snapshot and the CC0 surfaces are public.
 /cars_src/

@@ -11,7 +11,7 @@ SIZE=32
 SCALE=7
 SPAN=SIZE*10*SCALE
 START=(1846.5,316.0,106.3)
-# Last number is the approximate radius of an objective in the full-scale preview.
+# Last number is the approximate radius of an objective on the full-scale map.
 POIS=[
     (1802,538,'Dunaiska stop / ATB','Зупинка «Дунайська» • АТБ і ринок',15),
     (1910,624.6,'Nikopolska 36','Нікопольська, 36',14),
@@ -166,7 +166,7 @@ def buses():
             step = 1 if i < j else -1
             route.extend(path[k] for k in range(i, j, step))
         points = list(LineString(route + [route[0]]).simplify(1.45, preserve_topology=False).coords)
-        # Give Aurora short legs even on long avenues, and keep to the right.
+        # Use short legs even on long avenues, and keep to the right.
         lane = []
         for a, b, c in zip(points[-2:-1] + points[:-2], points[:-1], points[1:]):
             tx, ty = (c[0] - a[0]) / dist(a, c), (c[1] - a[1]) / dist(a, c)

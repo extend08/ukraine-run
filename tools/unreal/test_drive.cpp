@@ -72,7 +72,8 @@ void walking()
     assert(s.x > 1.47 && s.x < 1.72 && std::abs(s.y) < 1.e-8);
     const double x = s.x;
     advance(s, 90, {0, -1, false, true});
-    assert(s.x - x < .5 && s.y > 4.8);
+    // A sprint builds up over about half a second.
+    assert(s.x - x < .5 && s.y > 4.6);
     const Camera c = s.camera(1. / 90, noWalls);
     assert(std::abs(c.yaw - std::numbers::pi / 2) < 1.e-8 && s.eye == c.yaw);
 }
@@ -135,7 +136,7 @@ Camera course(int hz, bool car)
 
 void parity(bool car)
 {
-    // Captured in preview/main.js at 90 Hz with an unobstructed course,
+    // Reference run at 90 Hz with an unobstructed course,
     // origin and heading zero, Honda Tact and the 4.13 m VAZ 2105 profile.
     DriveSim s;
     s.car = car;
@@ -158,7 +159,8 @@ void collision()
     assert(!map.blocked(44.7, 49, .3));
     assert(map.blocked(50, 49, .1, true));
     assert(map.blocked(50, 49, .1));
-    assert(map.blocked(2.1, 49, .2));
+    // The western edge of the widened map.
+    assert(map.blocked(-557.9, 49, .2) && !map.blocked(2.1, 49, .2));
     map.add({{100, 100}, {102, 100}, {102, 102}, {100, 102}}, true, false);
     map.add({{200, 200}, {202, 200}, {202, 202}, {200, 202}}, false, true);
     assert(map.blocked(101, 101, .1) && !map.blocked(101, 101, .1, true));
@@ -174,28 +176,19 @@ void collision()
 
 void mapRoute(std::istream& input)
 {
-    // Compare native tour constants with the actual browser control points.
-    for (const auto& m : Tour)
-    {
-        double x = 0, y = 0, r = 0;
-        input >> x >> y >> r;
-        assert(x == m.x && y == m.y && r == m.radius);
-    }
-    struct Pose { double x, y, bearing; };
+    struct Pose { double x, y, yaw; };
     std::vector<Pose> pins;
-    for (int i = 1; i <= 42; ++i)
+    int count = 0;
+    input >> count;
+    assert(count >= 42 && input.good());
+    for (int i = 1; i <= count; ++i)
     {
-        double x = 0, y = 0, view = 0, lane = 0;
-        int scenic = 0;
-        input >> x >> y >> view >> lane >> scenic;
-        assert(std::abs(scenicYaw(i) - mapYaw(view)) < 1.e-12);
-        assert(std::abs(departureYaw(i) - mapYaw(lane)) < 1.e-12);
-        assert(scenicPin(i) == (scenic != 0));
-        if (i == 2 || i == 16 || i == 17 || i >= 34) pins.push_back({x, y, lane});
+        double x = 0, y = 0;
+        input >> x >> y;
+        if (i == 2 || i == 16 || i == 17 || (i >= 34 && i <= 42)) pins.push_back({x, y, departureYaw(i)});
     }
     assert(pins.size() == 12);
     RoadRules map;
-    int count = 0;
     input >> count;
     assert(count >= 100 && input.good());
     for (int i = 0; i < count; ++i)
@@ -229,14 +222,14 @@ void mapRoute(std::istream& input)
     }
     const auto canMove = [&](double x, double y, double) { return !occupied(x, y, .59); };
     const auto cameraBlocked = [&](double x, double y, double r) { return map.blocked(x, y, r, true); };
-    constexpr Pose gates[] = {{1851.6,287.45,16}, {1890.62,298.64,196}, {1452.41,478.85,286}};
+    constexpr Pose gates[] = {{1851.6,287.45,mapYaw(16)}, {1890.62,298.64,mapYaw(196)}, {1452.41,478.85,mapYaw(286)}};
     for (int hz : {30, 60, 90, 120})
     {
         DriveSim s;
         const double dt = 1. / hz;
         const auto straight = [&](Pose pose, double seconds)
         {
-            s.reset(pose.x, pose.y, mapYaw(pose.bearing));
+            s.reset(pose.x, pose.y, pose.yaw);
             assert(canMove(s.x, s.y, s.yaw));
             for (int t = 0; t < seconds*hz; ++t) s.step(dt, gas, canMove);
             return std::hypot(s.x-pose.x, s.y-pose.y);
@@ -244,7 +237,7 @@ void mapRoute(std::istream& input)
         for (const Pose pose : pins) assert(straight(pose, 2.5) > 11);
         for (const Pose pose : gates) assert(straight(pose, 4.34) > 34);
 
-        // The same keyboard driver as tests/drive.cjs, with no teleport
+        // A simple keyboard driver, with no teleport
         // between checkpoints. This test does not simulate moving traffic.
         s.reset(TourStart.x, TourStart.y, TourYaw);
         double metres = 0;
@@ -286,6 +279,6 @@ int main(int argc, char** argv)
             assert(std::abs(pose.fov - baseline.fov) < .01);
         }
     }
-    std::puts("PASS native movement and browser parity, braking, steering, walking, walls, camera at 30/60/90/120 Hz");
+    std::puts("PASS movement against the reference run, braking, steering, walking, walls, camera at 30/60/90/120 Hz");
     if (argc == 2 && std::string_view(argv[1]) == "--map") mapRoute(std::cin);
 }

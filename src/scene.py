@@ -1,4 +1,4 @@
-"""Shared original geometry for the Aurora tiles and the offline driving preview.
+"""Original geometry of the district.
 All coordinates use local metres with Z up. Texture V runs bottom to top.
 """
 from collections import defaultdict

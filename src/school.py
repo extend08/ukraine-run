@@ -3,7 +3,7 @@
 Dimensions and way identifiers from the same OpenStreetMap extract as district.py.
 The main school is a multipolygon. Its two untagged member ways are skipped by
 the ordinary building importer. Four simple strips leave the inner court open
-in both the NWN walkmesh and browser polygon collision tests.
+in the polygon collision tests.
 
 Plan: https://www.openstreetmap.org/relation/4519875
 Campus: https://www.openstreetmap.org/way/232124352

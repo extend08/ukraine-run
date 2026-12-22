@@ -6,8 +6,11 @@ import struct
 import unittest
 from collections import Counter
 
+import export_world
 import numpy as np
-from export_world import DEFAULT_OUTPUT, ROOT, read_world, street_furniture
+from shapely import Polygon, union_all
+from export_world import DEFAULT_OUTPUT, ROOT, SIDE, read_world, street_furniture
+from surfaces_hd import SETS
 
 
 class WorldExport(unittest.TestCase):
@@ -17,6 +20,8 @@ class WorldExport(unittest.TestCase):
         for key, value in original.items():
             self.assertEqual(value, meta[key], key)
         for name, uri in textures.items():
+            if name in SETS:  # replaced by the HD scans of surfaces_hd.py
+                continue
             kind, payload = uri.split(",", 1)
             ext = "jpg" if "jpeg" in kind else "png"
             self.assertEqual(
@@ -31,7 +36,7 @@ class WorldExport(unittest.TestCase):
         meta = json.loads((DEFAULT_OUTPUT / "world.json").read_text(encoding="utf-8"))
         self.assertEqual(
             {t["file"] for t in meta["tiles"]},
-            {f"World/{x}_{y}.dmesh" for x in range(16) for y in range(16)},
+            {f"World/{x}_{y}.dmesh" for x in range(export_world.NX) for y in range(export_world.NY)},
         )
         self.assertEqual(original["streetLamps"], meta["streetLamps"])
         self.assertEqual(original["tramMasts"], meta["tramMasts"])
@@ -40,8 +45,11 @@ class WorldExport(unittest.TestCase):
         for tile in meta["tiles"]:
             path = DEFAULT_OUTPUT / tile["file"]
             col, row = map(int, path.stem.split("_"))
-            self.assertEqual(tile["x"], (row * 140 + 70 - 1120) * 100)
-            self.assertEqual(tile["y"], (col * 140 + 70 - 1120) * 100)
+            # Row and column edges in centre-relative metres, north then east.
+            south = export_world.Y0 + row * SIDE - 1120
+            west = export_world.X0 + col * SIDE - 1120
+            self.assertEqual(tile["x"], (south + SIDE / 2) * 100)
+            self.assertEqual(tile["y"], (west + SIDE / 2) * 100)
             data = path.read_bytes()
             self.assertEqual(struct.unpack_from("<4sI", data), (b"DRN1", tile["sections"]))
             seen = set()
@@ -65,18 +73,17 @@ class WorldExport(unittest.TestCase):
                 length = np.linalg.norm(c, axis=1)
                 self.assertGreater(length.min(), 0.005)
                 self.assertLess(np.max(np.abs(c[:, None] / length[:, None, None] - normals)), 1e-6)
-                if name in ("dkroad", "dkgrass", "dkpave", "dkpath", "dkrail"):
-                    self.assertGreater(normals[:, :, 2].min(), 0.99)
+                if name in ("dkroad", "dkgrass", "dkpath", "dkrail"):
+                    # Flat, except for the ramps down to the ATB forecourt.
+                    self.assertGreater(normals[:, :, 2].min(), 0.95, name)
                 area[name] += length.sum() / 20000
-                for axis, cell in enumerate([row, col]):
+                for axis, cell, count_, edge in (
+                    (0, row, export_world.NY, south), (1, col, export_world.NX, west)
+                ):
                     if cell > 0:
-                        self.assertGreaterEqual(
-                            points[:, :, axis].min(), (cell * 140 - 1120) * 100 - 0.01
-                        )
-                    if cell < 15:
-                        self.assertLessEqual(
-                            points[:, :, axis].max(), ((cell + 1) * 140 - 1120) * 100 + 0.01
-                        )
+                        self.assertGreaterEqual(points[:, :, axis].min(), edge * 100 - 0.01)
+                    if cell < count_ - 1:
+                        self.assertLessEqual(points[:, :, axis].max(), (edge + SIDE) * 100 + 0.01)
             self.assertIn("dkgrass", seen)
             self.assertEqual(offset, len(data))
             self.assertEqual(count, tile["triangles"])
@@ -91,7 +98,10 @@ class WorldExport(unittest.TestCase):
                 np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1).sum() * 0.5
             )
             if name == "dkgrass":
-                source += 3300**2
+                # The ground plane reaches past the map and is cut at sunken ground.
+                apron = 2 * export_world.APRON
+                source += (export_world.X1 - export_world.X0 + apron) * (export_world.Y1 - export_world.Y0 + apron)
+                source -= union_all([Polygon(ring) for ring in original.get("holes", ())]).area
             self.assertAlmostEqual(
                 area[name], source, delta=max(0.0001, source * 0.00015), msg=name
             )

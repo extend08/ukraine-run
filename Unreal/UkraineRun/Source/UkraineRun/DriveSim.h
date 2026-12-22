@@ -21,7 +21,7 @@ struct Camera
     bool hide;
 };
 
-// The same movement, braking and orbit model as preview/main.js and chase.js.
+// Movement, braking and orbit camera, checked by tools/unreal/test_drive.cpp.
 // Plain C++ so the tests can simulate many trips without Unreal or a display.
 struct DriveSim
 {

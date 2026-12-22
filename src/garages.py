@@ -509,8 +509,7 @@ def garages(g):
     g.poles=[pole for pole in g.poles if pole[3]=='rail' or not strip.contains(Point(pole[:2]))]
     g.obstacles.append(Polygon(_rect(f,-145,-7,325,16)))
     g.ground['dkroad'].append(Polygon(_rect(f,-187,-3.51,377,9.06)))
-    # Overlay segments are short, keeping the texture coordinates local for
-    # both the 10 m Aurora batches and the full-size WebGL companion.
+    # Overlay segments are short, keeping the texture coordinates local.
     for x in range(-375,1,15):
         b=min(x+15,1.25)
         g.quad('dglane',f(x,-8.01,.096),f(b,-8.01,.096),f(b,.93,.096),f(x,.93,.096),

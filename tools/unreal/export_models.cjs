@@ -1,8 +1,10 @@
 // Run with node tools/unreal/export_models.cjs from a checkout with npm ci.
+// The Three.js constructors in tools/unreal/models build the scooter, buses,
+// tram, parked cars and trees. Chrome only draws their texture atlases.
 // After this base pass run python -B tools/unreal/car_detail.py to rebuild
 // the Unreal fleet's open cabins, paint atlas and independent wheel groups.
 // Atlas drawing uses the game's CanvasTexture code, including the Ukrainian
-// route signs and car variants. Chrome runs locally without loading a URL.
+// route signs and car variants. No URL is loaded.
 // Then python -B tools/unreal/transit_detail.py replaces bus_a/bus_b/tram_a/tram_b
 // and their boards with the detailed LAZ-695N, Ikarus-260 and Tatra T3SU.
 const fs = require('node:fs');
@@ -16,7 +18,7 @@ const out = path.join(root, 'Unreal/UkraineRun/Content/DniproData');
 const stride = 36;
 
 // Runs in the isolated renderer. All constructor imports come directly from
-// the preview source. No screenshot capture or WebGL readback is necessary.
+// tools/unreal/models. No screenshot capture or WebGL readback is necessary.
 async function bake() {
   const {T, makeTact, makeBus, makeTram, addParking, decorate} = window.source;
   const fleet = {cars:[], trees:[], masked:['ue_leaves','ue_bus_a','ue_bus_b','ue_tram_a','ue_tram_b']};
@@ -202,11 +204,11 @@ async function run() {
   const source=esbuild.buildSync({
     stdin:{resolveDir:root,contents:[
       "import * as T from 'three'",
-      "import {makeTact} from './preview/tact.js'",
-      "import {makeBus} from './preview/bus.js'",
-      "import {makeTram} from './preview/tram.js'",
-      "import {addParking} from './preview/parking.js'",
-      "import {decorate} from './preview/decor.js'",
+      "import {makeTact} from './tools/unreal/models/tact.js'",
+      "import {makeBus} from './tools/unreal/models/bus.js'",
+      "import {makeTram} from './tools/unreal/models/tram.js'",
+      "import {addParking} from './tools/unreal/models/parking.js'",
+      "import {decorate} from './tools/unreal/models/decor.js'",
       'window.source={T,makeTact,makeBus,makeTram,addParking,decorate}'
     ].join(';\n')},
     bundle:true,write:false,format:'iife',platform:'browser',target:'es2022'

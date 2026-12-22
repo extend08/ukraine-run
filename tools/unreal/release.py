@@ -5,7 +5,9 @@
     python tools/unreal/release.py --only source
 
 No editor or build tools are invoked. The Windows build retains its UAT
-directory structure. The source archive retains the project's checkout paths.
+directory structure. The source archive retains the project's checkout paths. It is a
+private backup: Content holds Epic and Quixel assets that must not be shared
+as source files. Run python -m src.build first for the map data.
 """
 
 import argparse
@@ -19,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "Unreal/UkraineRun"
 WINDOWS = ROOT / "build/Ukraine-Win/Windows"
 TOOLS = ROOT / "tools/unreal"
-EXPORT = ROOT / "package"
+CREDITS = PROJECT / "Content/DniproData"
+MAP_DATA = ROOT / "build/map-data"
 SKIP_DIRS = {
     "saved", "extras", "symbols", "logs", "intermediate", "deriveddatacache",
     "__pycache__", ".vs", ".git", ".pytest_cache", ".ruff_cache", ".idea",
@@ -58,14 +61,10 @@ def required(path: Path) -> Path:
 
 
 def documents() -> dict[str, Path]:
-    # The portable source bundle carries the same credits at its root.
-    credits = EXPORT if EXPORT.is_dir() else ROOT
     files = {name: required(PROJECT/name) for name in ("README-UA.md","MUSIC-UA.md")}
-    for name in ("Materials-CC0.txt", "Three-LICENSE.txt"):
-        files[name] = required(credits / name)
+    files.update({path.name: required(path) for path in CREDITS.glob("*.txt")})
     for name in ("city.json", "district.json"):
-        required(credits / "map-data" / name)
-    files.update(files_under(credits / "map-data", credits))
+        files["map-data/" + name] = required(MAP_DATA / name)
     return files
 
 
