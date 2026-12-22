@@ -2,9 +2,9 @@
 from math import dist,cos,sin,atan2,pi
 from random import Random
 from shapely import Polygon, Point, LineString
-from .district import ROADS,rect
-from .yard import beam,frame
-from .garages import _fence,_cottage,_block,_pit
+from src.district import ROADS
+from src.kit import (beam, frame, rect, verge, wires, block as _block, cottage as _cottage,
+                     plank_fence as _fence, pothole as _pit)
 
 ANGLE=.283
 VOL=frame(1435.23,354.13,ANGLE)
@@ -27,49 +27,6 @@ def home(g,b,p):
     theta=atan2(c[1]-a[1],c[0]-a[0])-pi/2
     _cottage(g,p,b['id'],frame(x,y,theta))
     return True
-
-def verge(g,f,u,v,y,rng,crowns=True):
-    # Each plot ends in a gate and a concrete or corrugated fence.
-    n=max(1,round((v-u)/18))
-    for j in range(n):
-        a=u+(v-u)*j/n
-        b=u+(v-u)*(j+1)/n
-        x=a+(b-a)*rng.uniform(.24,.70)
-        material=rng.choice(['dgblock','dgwhite','dgwood','dgblock','dggate'])
-        gate=rng.choice(['dggate','dkpatina','dgwood','dgwine','dkribs'])
-        h=rng.uniform(1.31,1.78)
-        for lo,hi in [(a,x-1.58),(x+1.58,b)]:_fence(g,f,lo,hi,y,material,h)
-        _fence(g,f,x-1.58,x+1.58,y,gate,h+.17)
-        side=1 if y<0 else -1
-        if crowns and rng.random()<.84:
-            g.trees.append((*f(a+1,y+side*.87),rng.uniform(5.4,10.8),rng.choice([1,2,4,5])))
-        for _ in range(rng.randrange(5,12)):
-            k=rng.uniform(a,b)
-            if abs(k-x)<1.94:continue
-            g.trees.append((*f(k,y+side*rng.uniform(.45,1.17)),rng.uniform(.65,2.98),rng.choice([1,2,4,5])))
-        g.lid(Polygon([f(x-1.68,y),f(x-1.84,y+side*3.1),f(x+1.63,y+side*3.1),f(x+1.61,y)]),.062,'dkfilth',2.8)
-
-def wires(g,f,x0,x1,y):
-    n=round((x1-x0)/36)
-    spacing=(x1-x0)/n
-    prev=x0
-    for i in range(n+1):
-        x=x0+i*spacing
-        if 146<x<158 and y>0:x+=10
-        dx=.14*sin(11*i)
-        beam(g,'dkfilth',f(x,y,.03),f(x+dx,y,8.41),.105)
-        beam(g,'dkpale',f(x,y,.025),f(x+.016,y,1.02),.108)
-        for k in [0,1]:
-            z=7.23+k*.56
-            beam(g,'dkmetal',f(x+dx,y-.44,z),f(x+dx,y+.44,z),.046)
-            if not i:continue
-            for j in [-.35,.35]:
-                def span(t):
-                    return f(prev+(x+dx-prev)*t,y+j,z+.08-.66*sin(pi*t))
-                for h in range(6):
-                    beam(g,'dkmetal',span(h/6),span((h+1)/6),.011)
-
-        prev=x+dx
 
 def volzka(g):
     rng=Random(28560716)

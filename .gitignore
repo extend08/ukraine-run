@@ -15,10 +15,9 @@ __pycache__/
 /Ukraine-Run*
 /package/
 
-# Source models and downloads. Only the OSM snapshot and the CC0 surfaces are public.
+# Source models and downloads. Only the CC0 surfaces are public.
 /cars_src/
 /data/*
-!/data/city.json
 !/data/surfaces/
 
 # Unreal: code, settings and the project's own materials only.

@@ -181,7 +181,7 @@ void ADniproPawn::FilmFrame()
     Elapsed+=Dt;
     for (auto& Bus:Traffic) Bus.Update(Elapsed);
     auto& Sim=State.Sim;
-    if (Shot==1) { Sim.orbit=Dnipro::scenicYaw(37)-Sim.yaw-.28+.64*T; Sim.tilt=.035-.11*T; }
+    if (Shot==1) { Sim.orbit=State.Pins[36].Look-Sim.yaw-.28+.64*T; Sim.tilt=.035-.11*T; }
     if (Shot==2) { Sim.orbit=-1.07+.83*T; Sim.tilt=.155; }
     if (Shot==3) Sim.orbit=.48+.25*T;
     if ((Shot==3 || Shot==4) && Frame==Warmup+18) Collapse();
@@ -418,4 +418,60 @@ void ADniproPawn::ValidateFight(APlayerController* PC)
         FightTick=-1;
         FPlatformMisc::RequestExit(false);
     }
+}
+
+// Drives a little in every installed city and moves on through the list on the
+// map screen, with the real keys, until it is back in the first one.
+void ADniproPawn::ValidateTowns(APlayerController* PC)
+{
+    static int32 Visited=0;
+    static double X=0,Y=0;
+    const int32 T=TownTick++;
+    const auto Key=[&](const FKey& K,bool Down)
+    {
+        PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),K,
+            Down?IE_Pressed:IE_Released,Down?1.f:0.f,false,FPlatformTime::Cycles64()));
+    };
+    const auto Picture=[&](const TCHAR* Kind)
+    {
+        const auto Folder=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("Survey"));
+        IFileManager::Get().MakeDirectory(*Folder,true);
+        FScreenshotRequest::RequestScreenshot(Folder/FString::Printf(TEXT("town_%d_%s.png"),Visited,Kind),true,false);
+    };
+    const auto Fail=[&](const TCHAR* Why)
+    {
+        UE_LOG(LogTemp,Error,TEXT("DNIPRO_TOWNS_FAIL %s city=%s"),Why,*State.Town.Slug);
+        FPlatformMisc::RequestExitWithStatus(false,1);
+        TownTick=-1;
+    };
+    const auto& Sim=State.Sim;
+    if (T==60) { X=Sim.x; Y=Sim.y; Key(EKeys::W,true); }
+    if (T==120)
+    {
+        Key(EKeys::W,false);
+        const double Way=std::hypot(Sim.x-X,Sim.y-Y);
+        UE_LOG(LogTemp,Display,TEXT("DNIPRO_TOWN %s title=%s pins=%d cars=%d transit=%d roads=%d drove=%.1f"),*State.Town.Slug,
+            *State.Town.Title,State.Pins.Num(),Vehicles.Num()-1,Traffic.Num(),State.Roads.Num(),Way);
+        if (Way<5.) { Fail(TEXT("blocked at the start")); return; }
+        Picture(TEXT("street"));
+    }
+    if (T==130 && Visited==State.Towns.Num())
+    {
+        if (!DniproSpace::Town().IsEmpty()) { Fail(TEXT("not back in the first city")); return; }
+        UE_LOG(LogTemp,Display,TEXT("DNIPRO_TOWNS_OK cities=%d"),State.Towns.Num());
+        FPlatformMisc::RequestExit(false);
+        TownTick=-1;
+        return;
+    }
+    const FKey Keys[]={EKeys::M,EKeys::C,EKeys::Down,EKeys::Enter};
+    for (int32 I=0;I<4;++I)
+    {
+        if (T==136+I*10) Key(Keys[I],true);
+        if (T==139+I*10) Key(Keys[I],false);
+    }
+    if (T==144) { if (!State.MapOpen) { Fail(TEXT("map closed")); return; } Picture(TEXT("map")); }
+    if (T==154) { if (!State.TownsOpen) { Fail(TEXT("no list of cities")); return; } }
+    if (T==163) Picture(TEXT("list"));
+    if (T==165) ++Visited;
+    if (T==200) Fail(TEXT("the level did not change"));
 }

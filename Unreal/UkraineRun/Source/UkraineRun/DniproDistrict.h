@@ -103,10 +103,17 @@ namespace DniproSpace
     {
         return FVector((North-1120.)*100.,(East-1120.)*100.,Height*100.);
     }
-    inline FString Path(const FString& File)
-    {
-        return FPaths::Combine(FPaths::ProjectContentDir(),TEXT("DniproData"),File);
-    }
+    // The running city: a folder of DniproData/Cities, or empty for the first
+    // one, whose files lie in DniproData itself. -City=<folder> or the choice
+    // made on the map screen.
+    const FString& Town();
+    void ChooseTown(const FString& Slug,bool Remember=true);
+    // Folders of DniproData/Cities that are ready to open.
+    TArray<FString> InstalledTowns();
+    // The map, the parked cars and the light belong to a city, everything else
+    // in DniproData is shared.
+    FString Path(const FString& File);
+    bool Exists(const FString& File);
     TSharedPtr<FJsonObject> Read(const FString& File);
     // Tiles and the road lanes that pass near each, as Load and the bake need them.
     void ReadTiles(const FJsonObject& Data,TArray<FDniproTile>& Tiles);
@@ -169,7 +176,7 @@ private:
     UMaterialInstanceDynamic* Surface(const FString& Slug);
     TArray<FDniproTile> Tiles;
     // Benches by the entrances and in the yards (world.json "benches"): map
-    // metres east, north, and the slats' heading as in src/yard.py frame().
+    // metres east, north, and the slats' heading as in src/kit.py frame().
     TArray<FVector> Benches;
     // Lays the scanned props of one spot into the tile's batch (Nineties.cpp).
     void Dress(const FDniproSpot& Spot);

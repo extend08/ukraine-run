@@ -121,7 +121,7 @@ Camera course(int hz, bool car)
     s.mode = 2;
     assert(s.camera(dt, noWalls).height > 20);
     s.reset(1917.5, 666, 0);
-    s.inspectAt(17, -1);
+    s.inspectAt(17, -1, .075);
     const auto photo = s.camera(dt, noWalls);
     assert(photo.hide && std::abs(photo.yaw+1) < .0001 && std::abs(photo.pitch-.075) < .0001);
     s.step(dt, gas, clearPath);
@@ -154,6 +154,7 @@ void parity(bool car)
 void collision()
 {
     RoadRules map;
+    map.area(-560, 0, 2240, 2800);
     map.add({{45.1, 48}, {52, 48}, {52, 51}, {45.1, 51}, {45.1, 48}});
     assert(map.blocked(44.9, 49, .3));
     assert(!map.blocked(44.7, 49, .3));
@@ -177,18 +178,28 @@ void collision()
 void mapRoute(std::istream& input)
 {
     struct Pose { double x, y, yaw; };
-    std::vector<Pose> pins;
     int count = 0;
-    input >> count;
-    assert(count >= 42 && input.good());
-    for (int i = 1; i <= count; ++i)
+    // Angles in the data are counterclockwise from east.
+    const auto poses = [&](std::vector<Pose>& list)
     {
-        double x = 0, y = 0;
-        input >> x >> y;
-        if (i == 2 || i == 16 || i == 17 || (i >= 34 && i <= 42)) pins.push_back({x, y, departureYaw(i)});
-    }
-    assert(pins.size() == 12);
+        input >> count;
+        assert(count >= 0 && input.good());
+        list.resize(count);
+        for (Pose& p : list) { input >> p.x >> p.y >> p.yaw; p.yaw = mapYaw(p.yaw); }
+    };
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    input >> x0 >> y0 >> x1 >> y1;
+    std::vector<Pose> exits, gates, loop;
+    poses(exits);
+    poses(gates);
+    poses(loop);
+    struct Mark { double x, y, radius; };
+    input >> count;
+    std::vector<Mark> tour(count);
+    for (Mark& m : tour) input >> m.x >> m.y >> m.radius;
+    assert(input.good());
     RoadRules map;
+    map.area(x0, y0, x1, y1);
     input >> count;
     assert(count >= 100 && input.good());
     for (int i = 0; i < count; ++i)
@@ -204,7 +215,7 @@ void mapRoute(std::istream& input)
     }
     struct Car { double x, y, yaw, width, length; };
     input >> count;
-    assert(count >= 36 && input.good());
+    assert(count > 0 && input.good());
     std::vector<Car> cars(count);
     for (auto& c : cars) input >> c.x >> c.y >> c.yaw >> c.width >> c.length;
     assert(input.good());
@@ -222,7 +233,6 @@ void mapRoute(std::istream& input)
     }
     const auto canMove = [&](double x, double y, double) { return !occupied(x, y, .59); };
     const auto cameraBlocked = [&](double x, double y, double r) { return map.blocked(x, y, r, true); };
-    constexpr Pose gates[] = {{1851.6,287.45,mapYaw(16)}, {1890.62,298.64,mapYaw(196)}, {1452.41,478.85,mapYaw(286)}};
     for (int hz : {30, 60, 90, 120})
     {
         DriveSim s;
@@ -234,17 +244,23 @@ void mapRoute(std::istream& input)
             for (int t = 0; t < seconds*hz; ++t) s.step(dt, gas, canMove);
             return std::hypot(s.x-pose.x, s.y-pose.y);
         };
-        for (const Pose pose : pins) assert(straight(pose, 2.5) > 11);
+        for (const Pose pose : exits) assert(straight(pose, 2.5) > 11);
         for (const Pose pose : gates) assert(straight(pose, 4.34) > 34);
 
         // A simple keyboard driver, with no teleport
         // between checkpoints. This test does not simulate moving traffic.
-        s.reset(TourStart.x, TourStart.y, TourYaw);
+        if (tour.empty())
+        {
+            std::printf("%d Hz: %d exits, no tour\n", hz, static_cast<int>(exits.size()));
+            continue;
+        }
+        const int stages = static_cast<int>(tour.size());
+        s.reset(loop[0].x, loop[0].y, loop[0].yaw);
         double metres = 0;
         int stage = 0;
-        for (int t = 0; t < hz*220 && stage < 17; ++t)
+        for (int t = 0; t < hz*220 && stage < stages; ++t)
         {
-            const auto& goal = Tour[stage];
+            const auto& goal = tour[stage];
             const double x = s.x, y = s.y, d = std::hypot(goal.x-x, goal.y-y);
             if (d < goal.radius) { ++stage; continue; }
             const double a = std::atan2(goal.x-x, goal.y-y)-s.yaw;
@@ -257,8 +273,10 @@ void mapRoute(std::istream& input)
             assert(!cameraBlocked(c.x, c.y, .05));
             metres += std::hypot(s.x-x, s.y-y);
         }
-        assert(stage == 17 && metres > 1100 && metres < 1250);
-        std::printf("%d Hz: 12 exits, arch both ways, school rear gate, %d/17 tour, %.2f m\n", hz, stage, metres);
+        std::printf("%d Hz: %d exits, %d gates, %d/%d tour, %.2f m\n", hz, static_cast<int>(exits.size()),
+                    static_cast<int>(gates.size()), stage, stages, metres);
+        std::fflush(stdout);
+        assert(stage == stages);
     }
 }
 }

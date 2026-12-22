@@ -323,9 +323,11 @@ bool ADniproPawn::LoadDamageScene()
     }
     for (auto& B:D.Bodies) { B.Mesh->SetVisibility(true); B.Mesh->SetCullDistance(13500.f); }
     auto* Ground=NewObject<UBoxComponent>(City,NAME_None,RF_Transient);
-    // Covers the whole map: north 0..2800 m and east -560..2240 m.
-    Ground->SetWorldLocation(FVector(28000.,-28000.,-43.));
-    Ground->InitBoxExtent(FVector(140100,140100,50));
+    // Covers the whole map, a metre past its edges.
+    const auto& Town=State.Town;
+    Ground->SetWorldLocation(DniproSpace::Location((Town.MinX+Town.MaxX)*.5,(Town.MinY+Town.MaxY)*.5,-.43));
+    const double Half=FMath::Max(Town.MaxX-Town.MinX,Town.MaxY-Town.MinY)*50.+100.;
+    Ground->InitBoxExtent(FVector(Half,Half,50));
     Ground->SetCanEverAffectNavigation(false);
     Ground->SetGenerateOverlapEvents(false);
     Ground->SetCollisionObjectType(ECC_WorldStatic);

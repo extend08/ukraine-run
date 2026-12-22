@@ -219,6 +219,9 @@ struct FStreetVergeData
     TSet<FIntPoint> ReadZones;
     TArray<FIntPoint> Pending;
     FIntPoint Center{-1000,-1000};
+    // The map edges, and the cells where verges grow: [First, Last).
+    double West=0,South=0;
+    FIntPoint First{0,0},Last{0,0};
     FIntPoint Assigned[DniproVerge::SlotCount];
 
     bool Load()
@@ -241,22 +244,26 @@ struct FStreetVergeData
         for (const TCHAR* Key:{TEXT("buildings"),TEXT("water"),TEXT("solids")})
             for (const auto& Outline:World->GetArrayField(Key)) AddPolygon(Outline->AsArray());
         AddPolygon(World->GetArrayField(TEXT("stadium")));
-        // Sunken ground (src/terrace.py): verge grass is planted at street level.
+        // Sunken ground (details/terrace.py): verge grass is planted at street level.
         const TArray<TSharedPtr<FJsonValue>>* Holes=nullptr;
         if (World->TryGetArrayField(TEXT("holes"),Holes))
             for (const auto& Outline:*Holes) AddPolygon(Outline->AsArray());
-        for (const TCHAR* File:{TEXT("Models/beach.json"),TEXT("Models/lanes_detail.json")})
+        const auto& City=*World->GetObjectField(TEXT("city"));
+        for (const auto& Name:City.GetArrayField(TEXT("models")))
         {
-            const auto Detail=DniproSpace::Read(File);
+            const auto Detail=DniproSpace::Read(TEXT("Models/")+Name->AsString()+TEXT(".json"));
             if (Detail) for (const auto& Outline:Detail->GetArrayField(TEXT("solids")))
                 AddPolygon(Outline->AsArray());
         }
-        // Keep the sandy foreshore, artificial market court and its access
-        // lane clear even though they are generated separately from the map.
-        Obstacles.add({{2209.69,698.42},{2194.63,760.27},{2172.,754.},{2187.,692.}});
-        Obstacles.add({{2151.,726.4},{2153.,722.7},{2194.,751.},{2190.,755.}});
-        Obstacles.add({{812.,1669.},{892.,1669.},{892.,1723.},{812.,1723.}});
-        Obstacles.add({{891.,1691.},{917.,1691.},{917.,1701.},{891.,1701.}});
+        // Ground kept clear although it is not on the map: a sandy foreshore, a
+        // court built separately.
+        for (const auto& Outline:City.GetArrayField(TEXT("keepClear"))) AddPolygon(Outline->AsArray());
+        const auto& Edge=World->GetArrayField(TEXT("bounds"));
+        West=Edge[0]->AsNumber(); South=Edge[1]->AsNumber();
+        const FVergeValues* Limit=nullptr;
+        if (!City.TryGetArrayField(TEXT("verges"),Limit) || Limit->Num()!=4) Limit=&Edge;
+        First=FIntPoint(FMath::FloorToInt32((*Limit)[0]->AsNumber()/Grid),FMath::FloorToInt32((*Limit)[1]->AsNumber()/Grid));
+        Last=FIntPoint(FMath::CeilToInt32((*Limit)[2]->AsNumber()/Grid),FMath::CeilToInt32((*Limit)[3]->AsNumber()/Grid));
         for (const auto& Road:World->GetArrayField(TEXT("roads")))
         {
             const auto& R=Road->AsObject();
@@ -285,10 +292,10 @@ struct FStreetVergeData
     void ReadGround(FIntPoint Id)
     {
         using namespace DniproVerge;
-        // District tiles are numbered from the map's west and south edges
-        // (-560 m and 0 m, RoadRules MinX/MinY), not from the local origin.
-        const FIntPoint ZoneId(FMath::FloorToInt32((Id.X*Grid+560.)/(Zone*Grid)),
-                               FMath::FloorToInt32((Id.Y*Grid-0.)/(Zone*Grid)));
+        // District tiles are numbered from the map's west and south edges, not
+        // from the local origin.
+        const FIntPoint ZoneId(FMath::FloorToInt32((Id.X*Grid-West)/(Zone*Grid)),
+                               FMath::FloorToInt32((Id.Y*Grid-South)/(Zone*Grid)));
         if (ReadZones.Contains(ZoneId)) return;
         ReadZones.Add(ZoneId);
         TArray<uint8> Bytes;
@@ -338,7 +345,7 @@ struct FStreetVergeData
     FProcMeshSection Generate(FIntPoint Id,TArray<DniproVerge::FTuft>& Tufts,int32 Kinds)
     {
         using namespace DniproVerge;
-        if (Id.X<0 || Id.Y<0 || Id.X>=224 || Id.Y>=224) return {};
+        if (Id.X<First.X || Id.Y<First.Y || Id.X>=Last.X || Id.Y>=Last.Y) return {};
         ReadGround(Id);
         const auto* Strips=Roads.Find(Id);
         const auto* Pavement=Paved.Find(Id);

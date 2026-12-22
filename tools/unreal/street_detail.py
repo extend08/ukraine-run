@@ -3,21 +3,25 @@
 Coordinates are EN metres. Street fixtures stay outside the playable road
 network, and thin details follow the heights used by src/scene.py.
 Run with python -B tools/unreal/street_detail.py after exporting world.json.
+With --city <folder> it dresses another city. What stands where comes from
+the function street_sites() of the city's details, or from its places.
 """
 from __future__ import annotations
 
+import argparse
 from collections import Counter, defaultdict
 from itertools import pairwise
 import json
 from math import atan2, cos, dist, hypot, pi, radians, sin, tau
 from pathlib import Path
 from random import Random
+import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from shapely import LineString, Point, Polygon, STRtree
 
-from export_world import DEFAULT_OUTPUT as DATA, HEADER, SECTION, VERTEX, encode
+from export_world import DEFAULT_OUTPUT as DATA, FIRST, HEADER, ROOT, SECTION, VERTEX, city_folder, encode
 
 
 W = (255, 255, 255)
@@ -30,7 +34,6 @@ PAPER = (229, 217, 188)
 BLUE = (46, 101, 149)
 RED = (170, 59, 37)
 GOLD = (227, 152, 45)
-MESH = DATA / "Models/street_detail.dmesh"
 atlas = DATA / "Textures/detail_print.jpg"
 
 
@@ -193,7 +196,7 @@ class Mesh:
                 else:
                     self.tri(col, pts[0], pts[i+1], pts[i], mat)
 
-    def write(self):
+    def write(self,target):
         sections = defaultdict(list)
         for (mat,col), tris in self.groups.items():
             assert mat=='white' or (DATA/'Textures'/f'{mat}.jpg').is_file(), mat
@@ -201,14 +204,14 @@ class Mesh:
             assert len(buf)==len(tris)*3, (mat,col,len(tris),len(buf))
             buf['rgb'][:,:3] = col
             sections[mat].append(buf.tobytes())
-        with MESH.open('wb') as out:
+        with target.open('wb') as out:
             out.write(HEADER.pack(b'DRN1', len(sections)))
             for mat, blobs in sections.items():
                 count = sum(map(len,blobs))//36
                 out.write(SECTION.pack(mat.encode(), count))
                 out.writelines(blobs)
         print('Street props:', dict(self.stats))
-        with MESH.open('rb') as inp:
+        with target.open('rb') as inp:
             magic, n = HEADER.unpack(inp.read(HEADER.size))
             assert magic==b'DRN1' and n == len(sections)
             total = 0
@@ -222,7 +225,7 @@ class Mesh:
                 assert v['p'][:,2].min()>=-12 and v['p'][:,2].max()<850
                 total += count//3
             assert not inp.read()
-        print(f'Validated {total:,} triangles in {n} sections ({MESH.stat().st_size:,} bytes).')
+        print(f'Validated {total:,} triangles in {n} sections ({target.stat().st_size:,} bytes).')
 
 def cover(m,f):
     m.stats['iron covers']+=1
@@ -397,9 +400,9 @@ def bicycle(m,f):
     tube(SILVER,rear,(-.672,0,.70),.01)
     tube(SILVER,rear,(-.39,0,.70),.01)
 
-def addons(m,world):
-    # Wrap the existing concrete utility poles in worn notices.
-    for x,y,a,n in [(1847,322.7,1.857,4),(1827,392,1.857,2),(638,868,1.85,2),(1811,490,1.85,5)]:
+def notices(m,rows):
+    """Wrap rows of concrete utility poles, 18.6 m apart, in worn notices."""
+    for x,y,a,n in rows:
         for i in range(n+1):
             pole=Frame(x,y,a).shift(i*18.6,0)
             for k in range(4):
@@ -409,82 +412,40 @@ def addons(m,world):
             for h in [1.168,1.744,5.74]:
                 m.box(pole,0,0,h,.197,.197,.033,IRON)
             m.stats['posted poles']+=1
-    # Short hanging lines along the narrow lane; anchor on the actual lamp posts.
-    line=LineString(next(a['pts'] for a in world['roads'] if a['id']==474754267))
-    lamps=[]
-    for x,y,a,k in world['lights']:
-        if k=='lamp' and 1498<x<1576 and 168<y<339 and abs(line.distance(Point(x,y))-5.5)<.23:
-            lamps.append((x,y,a))
-    for x,y,a in sorted(lamps):
-        f=Frame(x,y,a)
-        for k in range(7):
-            t=k*tau/7
-            p=f.shift(0,0,t)
-            m.card(p,0,-.132,1.27,.128,.286,'dkads'+str(k%3))
-        m.stats['posted lamps']+=1
-    # ATB renovation. The posts, ads and counter occupy the existing footprint.
-    q=Frame(1806.78,595.71,.28).shift(-10.36,-24.49,-pi/2)
-    for y in [-1.79,1.52]:
-        m.card(q,-y,3.178,.34,.84,.553,'dkgoods' if y>0 else 'dkbread')
-    m.card(q,-.211,2.368,3.038,2.276,.506,'dkwaters')
-    k=q.shift(-3.531,1.038)
-    for x in [-.28,.28]:
-        for s in [-1,1]:
-            m.tube(RUST,k(x,s*.255,.128),k(x,0,1.294),.031,5,True)
-    for s in [-1,1]:
-        t=k.shift(0,0,0 if s<0 else pi)
-        m.card(t,0,-.239,.277,.57,.943,'detail_print',2,.209)
-    m.stats['summer boards']+=1
-    # A pair of light-coloured stripe towels, sandals, and a carry bag under the parasols.
-    a=atan2(760.27-698.42,2194.63-2209.69)
-    bank=Frame((2209.69+2194.63)/2,(698.42+760.27)/2,a)
-    for i in (0,3,5,7,9):
-        p=bank.shift(-23.4+3.84*i+.655,9.81,m.r.uniform(-.25,.25),.045)
-        stripe=[BLUE,(29,131,127),RED][i%3]
-        for k in range(12):
-            y=-.84+.141*k
-            h=.012+m.r.random()*.005
-            m.quad(stripe if k%3 else PAPER,p(-.372,y,.014),p(.372,y,.014),p(.372,y+.141,h),p(-.372,y+.141,h))
-        bag=p.shift(.02,1.042)
-        m.box(bag,0,0,0,.407,.201,.273,GOLD)
-        m.box(bag,0,0,.259,.411,.207,.033,stripe)
-        m.box(bag,0,0,.29,.366,.155,.005,IRON)
-        for side in [-1,1]:
-            for j in range(7):
-                def edge(i):
-                    return bag(.126*cos(i*pi/7),side*.093,.282+.145*sin(i*pi/7))
-                m.tube((100,79,53),edge(j),edge(j+1),.014,4)
-            s=p.shift(-.523+.096*side,-.588,m.r.uniform(-.2,.2))
-            m.box(s,0,0,.003,.104,.267,.019,stripe)
-            m.box(s,0,.057,.02,.109,.066,.043,PAPER)
-        m.stats['beach sets']+=1
-    # Waterline markers sit in the pond, clear of the swim ladder.
-    for u in range(-23,24,4):
-        f=bank.shift(u,-19.4+.42*sin(u*.17))
-        m.spin(f,[(.087,-.027,None),(.152,.063,RED),(.132,.151,RED),(.081,.194,PAPER),(0,.212,RED)],24)
-        m.stats['buoys']+=1
 
 
-def place(m, movable=None):
-    def info(file):return json.loads((DATA/file).read_text(encoding='utf-8'))
+def usual_sites(world):
+    """A bench, flowers and a bicycle by the places, repairs along the streets."""
+    groups=[(*p[:2],radians(90-v[0]),[(bench,4.2,4.3,0),(pot,6.6,4.2,0),(bicycle,8.8,-4.6,1),(power_box,13.,4.4,0)])
+            for p,v in zip(world['places'],world['city']['views'])]
+    repairs=[dict(at=p[:2]) for p in [world['start'],*world['places']]]
+    for road in world['roads']:
+        line=LineString(road['pts'])
+        if road['width']>=5 and road['kind']!='tram' and line.length>90:
+            repairs.append(dict(at=line.interpolate(.5,normalized=True).coords[0]))
+    return dict(notices=[],keep_out=[],groups=groups,repairs=repairs[:60])
+
+
+def place(m, folder, details, movable=None):
+    def info(file):return json.loads((folder/file).read_text(encoding='utf-8'))
     world=info('world.json')
-    beach=info('Models/beach.json')
-    street=info('Models/lanes_detail.json')
+    extra=[info(f'Models/{name}.json') for name in world['city']['models']]
+    sites=details.street_sites() if hasattr(details,'street_sites') else usual_sites(world)
     roads={s['id']:(LineString(s['pts']),s['width'],s['kind']) for s in world['roads']}
-    blocked=[Polygon(p) for p in world['buildings']+world['water']+world['solids']+street['solids']+beach['solids']]
+    blocked=[Polygon(p) for p in world['buildings']+world['water']+world['solids']]
+    blocked.extend(Polygon(p) for e in extra for p in e['solids'])
     blocked.extend(Point(x,y).buffer(.37 if h>3.25 else .76,quad_segs=3)
-                   for x,y,h,_ in world['trees']+beach['trees'])
+                   for x,y,h,_ in world['trees']+[t for e in extra for t in e.get('trees',[])])
     blocked.extend(Point(x,y).buffer(.25) for x,y,*_ in world['lights'])
     blocked.extend(Point(x,y).buffer(1.8) for x,y,*_ in world['places'])
     for v in info('fleet.json')['cars']:
         blocked.append(Frame(v['x'],v['y'],pi/2-v['yaw']).base(v['length']+.28,v['width']+.28))
     for line,w,kind in roads.values():
         blocked.append(line.buffer(2.1 if kind=='tram' else w/2+(1.52 if w>=5 else .13),quad_segs=3))
-    for x,y,a,n in [(1847,322.7,1.857,4),(1827,392,1.857,2),(638,868,1.85,2),(1811,490,1.85,5)]:
+    for x,y,a,n in sites['notices']:
         blocked.extend(Point(Frame(x,y,a)(j*18.6,0)).buffer(.265) for j in range(n+1))
-    # The covered row with the wave roof on the lane in front of No. 45 (src/dunaiska.py).
-    blocked.append(Polygon([(1847.72,325.46),(1855.35,299.56),(1861.3,301.32),(1853.67,327.22)]).buffer(.3))
-    # Sunken ground (the ATB forecourt, src/terrace.py) sits below these
+    blocked.extend(Polygon(p).buffer(.3) for p in sites['keep_out'])
+    # Sunken ground (world "holes") sits below these
     # street-level fixtures: keep them off it.
     sunk=[Polygon(r).buffer(1.) for r in world.get('holes',[])]
     blocked.extend(sunk)
@@ -503,18 +464,9 @@ def place(m, movable=None):
             movable.add(m,shape,p)
         return True
 
-    # Sightlines are survey positions from the game; v points camera right.
-    for x,y,b,props in [
-        # North of the covered row; the impact test drives a car into this group.
-        (1838.75,341.58,106.3,[(bench,3.68,4.04,0),(power_box,15.55,4.25,0),(bin_basket,9.,-9.1,1),
-                           (bicycle,15.91,5.51,0),(pot,5.79,4.,0)]),
-        (1917.5,666,286,[(pot,6.91,-2.07,1),(pot,6.97,-3.19,1),(bicycle,7.58,-4.51,1)]),
-        (2027,660,147,[(power_box,10.39,3.43,1),(bench,9.,-.28,1),(bicycle,16.,7.24,0)]),
-        (1925.64,383.49,42,[(bicycle,9.74,10.23,0),(pot,6.,7.98,0)]),
-        (1931.2,364.7,113.5,[(pot,9.73,-4.67,1),(pot,9.73,-5.76,1),(bench,13.43,7.38,0),(power_box,14.25,-4.33,1)]),
-        (1535.12,280.51,324,[(bin_basket,5.43,-3.22,0),(bicycle,8.,-1.1,0)])
-    ]:
-        view=Frame(x,y,radians(b))
+    # Groups as seen from a point; v points camera right.
+    for x,y,b,props in sites['groups']:
+        view=Frame(x,y,b)
         for shape,u,v,front in props:
             for offset in (0,.63,-.63,1.24,-1.24,2.3,-2.3):
                 # A bench extends toward the bin at its +u end. Keep that
@@ -524,18 +476,15 @@ def place(m, movable=None):
                 if fit(shape,view.shift(u+offset,-v+end,a)):
                     break
 
-    # Road repairs and worn concrete around the stops and across both main districts.
-    points=[(1846.5,316),(1917.5,666),(2027,660),(1925.64,383.49),(1931.2,364.7),
-            (1535.12,280.51),(1802.02,563.13),(1451,376),(1802.7,455),(1643,531),(1785,590),
-            (746,1034),(620,848),(400,1804),(478,1825),(1402,347),(1714,440),(1807,423)]
+    # Road repairs and worn concrete around the stops and across the districts.
     used=[]
-    for j,pt in enumerate(points):
-        line,w,_=min((road for road in roads.values() if road[1]>=5),key=lambda road:road[0].distance(Point(pt)))
-        if j==3:
-            line,w,_=roads[368825659]  # The long side of the T at building 43.
+    streets=[road for road in roads.values() if road[1]>=5 and road[2]!='tram']
+    for j,site in enumerate(sites['repairs'] if streets else []):
+        pt=site['at']
+        line,w,_=roads[site['road']] if 'road' in site else min(streets,key=lambda road:road[0].distance(Point(pt)))
         near=line.project(Point(pt))
         for k in range(-2,4):
-            t=near+(-6 if j==5 else 4)+k*22.8
+            t=near+site.get('from',4)+k*22.8
             if t<3 or t>line.length-3:continue
             f=road_frame(line,t)
             if any(dist(f(),q)<13 for q in used):continue
@@ -544,7 +493,7 @@ def place(m, movable=None):
             s=1 if k%2 else -1
             cover(m,f.shift(0,(1.27 if w>6 else .81)*s,m.r.uniform(-pi,pi)))
             asphalt(m,f.shift(-1.695,-.698*s,.121))
-            if k%2 or (k==0 and j in (0,3,5,6)):
+            if k%2 or (k==0 and site.get('drain')):
                 grate(m,f.shift(-1.98,s*(w/2-.271)))
                 edge=f.shift(0,s*w/2,0 if s==1 else pi)
                 visible=True
@@ -568,16 +517,33 @@ def place(m, movable=None):
                 side=1 if (t+int(line.length))%2 else -1
                 if len(placed)>=150:break
                 fit(bin_basket,road_frame(line,t).shift(0,side*(w/2+2.04)))
-    addons(m,world)
+    notices(m,sites['notices'])
+    if hasattr(details,'street_extras'):
+        details.street_extras(m,world)
     print('Free-standing groups outside vehicle lanes and walking offsets:',len(placed))
 
 
-if __name__ == '__main__':
+def main():
+    parser=argparse.ArgumentParser(description=__doc__,formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--city',default=FIRST,help='folder in cities/')
+    slug=parser.parse_args().city
+    sys.path.insert(0,str(ROOT))
+    from src.city import choose
+    choose(slug)
+    from src.district import DETAILS
     from street_bodies import Movable
-    artwork()
+    folder=city_folder(slug)
+    (folder/'Models').mkdir(exist_ok=True)
+    if slug==FIRST or not atlas.is_file():
+        artwork()
     mesh=Mesh()
     movable=Movable()
-    place(mesh,movable)
-    movable.write()
-    mesh.write()
+    place(mesh,folder,DETAILS,movable)
+    movable.write(folder/'Models/street_bodies')
+    mesh.write(folder/'Models/street_detail.dmesh')
 
+
+if __name__ == '__main__':
+    # details/props.py of a city imports this file by its name.
+    sys.modules['street_detail']=sys.modules['__main__']
+    main()

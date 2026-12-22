@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from shapely import LineString, Polygon, orient_polygons
 
-from .frontage import Elevation
+from src.frontage import Elevation
 from .school import Facade
 
 D45 = 44280543

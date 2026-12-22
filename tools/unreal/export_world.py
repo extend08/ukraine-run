@@ -22,8 +22,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from surfaces_hd import SETS
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = ROOT / "Unreal/UkraineRun/Content/DniproData"
+FIRST = "kamianske-bam"
 SIDE = 140
 SPAN = 2240
 MID = SPAN // 2
@@ -35,6 +38,11 @@ APRON = 530
 HEADER = struct.Struct("<4sI")
 SECTION = struct.Struct("<32sI")
 VERTEX = np.dtype([("p", "<f4", 3), ("n", "<f4", 3), ("uv", "<f4", 2), ("rgb", "u1", 4)])
+
+
+def city_folder(slug):
+    """The first city lies in DniproData itself, the others in Cities."""
+    return DEFAULT_OUTPUT if slug == FIRST else DEFAULT_OUTPUT / "Cities" / slug
 
 
 def read_world(path):
@@ -69,8 +77,12 @@ def read_world(path):
     return metadata, meshes, materials
 
 
-def textures(directory, materials):
+def textures(directory, materials, shared=None):
+    """The first city fills the shared folder. Another city keeps in its own
+    folder only what differs from it, so no city can repaint a sign of another
+    one that happens to have the same name."""
     directory.mkdir(parents=True, exist_ok=True)
+    needed = set()
     for name, uri in materials.items():
         kind, payload = uri.split(",", 1)
         ext = {"data:image/jpeg;base64": ".jpg", "data:image/png;base64": ".png"}[kind]
@@ -78,7 +90,17 @@ def textures(directory, materials):
         with Image.open(BytesIO(raw)) as im:
             im.verify()
         # Preserve the exact source compression, colour space and orientation.
-        (directory / (name + ext)).write_bytes(raw)
+        # The scans of surfaces_hd.py stay.
+        common = (shared or directory) / (name + ext)
+        if common.exists() and (name in SETS or common.read_bytes() == raw):
+            continue
+        path = directory / (name + ext)
+        needed.add(path)
+        if not path.exists() or path.read_bytes() != raw:
+            path.write_bytes(raw)
+    if shared:
+        for old in set(directory.iterdir()) - needed:
+            old.unlink()
 
 
 def clip(points, axis, limit, above):
@@ -244,7 +266,7 @@ def street_furniture(meta, meshes):
         xyz = faces.reshape(-1, 4, 3)
         uv = np.broadcast_to([(0, 0), (1, 0), (1, 1), (0, 1)], (*xyz.shape[:-1], 2))
         tris = np.concatenate((xyz, uv), axis=-1)[:, (0, 1, 2, 0, 2, 3), :].reshape(-1, 3, 5)
-        meshes[name] = np.concatenate((meshes[name], tris))
+        meshes[name] = np.concatenate((meshes[name], tris)) if name in meshes else tris
 
     for (mat, sides), rods in arms.items():
         rows = np.asarray(rods)
@@ -313,9 +335,9 @@ def encode(tris):
     return v.tobytes()
 
 
-def export(source, output):
+def export(source, output, shared=None):
     meta, meshes, materials = read_world(source)
-    textures(output / "Textures", materials)
+    textures(output / "Textures", materials, shared and shared / "Textures")
     directory = output / "World"
     directory.mkdir(parents=True, exist_ok=True)
     cells = [{} for _ in range(NX * NY)]
@@ -323,6 +345,7 @@ def export(source, output):
         old.unlink()
     meta["sourceTriangles"] = sum(map(len, meshes.values()))
     street_furniture(meta, meshes)
+    meshes.setdefault("dkgrass", np.empty((0, 3, 5)))  # the plane below stands on it
     for name, tris in meshes.items():
         bins = partition(tris)
         if name == "dkgrass":
@@ -357,6 +380,10 @@ def export(source, output):
     (output / "world.json").write_text(
         json.dumps(meta, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
+    city = meta["city"]
+    if city["slug"] != FIRST:
+        about = {key: city[key] for key in ("title", "authors")}
+        (output / "about.json").write_text(json.dumps(about, ensure_ascii=False), encoding="utf-8")
     print(
         f"{meta['sourceTriangles']:,} source triangles, {meta['triangles']:,} with ground and tile splits, "
         f"{len(meta['tiles'])} tiles, {len(materials)} textures, {len(meta['places'])} locations"
@@ -365,7 +392,10 @@ def export(source, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, default=ROOT / "build/world.js")
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--city", default=FIRST, help="folder in cities/")
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="DniproData folder")
     args = parser.parse_args()
-    export(args.source, args.output)
+    first = args.city == FIRST
+    source = args.source or ROOT / "build" / ("" if first else args.city) / "world.js"
+    export(source, args.output if first else args.output / "Cities" / args.city, args.output)

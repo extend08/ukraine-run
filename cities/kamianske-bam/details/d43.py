@@ -13,10 +13,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 from shapely import LineString, Point, Polygon, STRtree
 
-from .district import ROADS, rect
+from src.district import ROADS
+from src.fonts import narrow
+from src.kit import beam, bench, rect, refuse
 from .dunaiska import StreetWall
-from .fonts import narrow
-from .yard import beam, bench, refuse
 
 D43 = 44280546
 SW, SE = (1887.08, 381.41), (2019.95, 421.51)

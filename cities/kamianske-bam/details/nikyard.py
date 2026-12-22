@@ -6,10 +6,10 @@ import numpy as np
 from PIL import Image, ImageDraw
 from shapely import LineString, Point, Polygon, box, union_all
 
-from .district import BUILDINGS, rect
-from .frontage import Elevation
-from .wear import font
-from .yard import bag, beam, bench, frame
+from src.district import BUILDINGS
+from src.frontage import Elevation
+from src.kit import bag, beam, bench, frame, rect
+from src.wear import font
 
 # Large-panel five-storeys of the Nikopolska quarter, all of the same series.
 # Street View 2015: tan end walls with black seams, dark pebble long fronts.
@@ -294,7 +294,7 @@ KHIMIK2 = [(2141.2,420.2),(2191.9,413.3),(2228.6,407.1),(2256.6,408.0),(2266.4,4
 def allotments(g,rng):
     """A tall unclipped hedge along the lane, then apple, cherry and apricot
     trees over the plots. The huts disappear into the green."""
-    from .district import ROADS
+    from src.district import ROADS
     plots = Polygon(KHIMIK2).buffer(0)
     lanes = union_all([LineString(r['pts']).buffer(r['width']/2+1.1) for r in ROADS
                        if r['kind']!='tram' and LineString(r['pts']).distance(plots)<20])
@@ -367,8 +367,8 @@ def fences32(g,rng):
     """Plot fences of the private houses across the street from No. 30 and 32:
     corrugated sheet, concrete panels and boards between brick posts."""
     from itertools import pairwise
-    from .district import ROADS
-    from .volzka import verge
+    from src.district import ROADS
+    from src.kit import verge
     road = next(r for r in ROADS if r['id']==151769580)
     others = union_all([LineString(r['pts']).buffer(r['width']/2+1.0) for r in ROADS
                         if r['id']!=151769580 and r['kind']!='tram'])

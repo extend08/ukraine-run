@@ -12,9 +12,7 @@ from math import atan2, dist, pi
 from random import Random
 from shapely import LineString, Point, Polygon, STRtree, box, orient_polygons
 from .district import ROADS, BOUNDS
-from .yard import frame
-from .garages import _cottage, _fence
-from .volzka import verge, wires
+from .kit import cottage, frame, plank_fence, verge, wires
 
 KINDS = ('residential', 'unclassified', 'living_street')
 
@@ -103,7 +101,7 @@ def sector(g):
                     cx, cy = house.centroid.coords[0]
                     # The ridge runs along the long side of the house.
                     turn = theta - pi / 2 if width >= depth else theta
-                    _cottage(g, house, key, frame(cx, cy, turn))
+                    cottage(g, house, key, frame(cx, cy, turn))
                     g.footprints.append(house)
                     # A whitewashed or brick shed behind, with a tin roof.
                     su = cu + rng.uniform(-w * .3, w * .3)
@@ -129,11 +127,11 @@ def sector(g):
                     end = start + (back if garden is not None else 0)
                     for edge in (u, u + w):
                         side_frame = frame(*f(edge, fence), theta + side * pi / 2)
-                        _fence(g, side_frame, .2, end - .2, 0, rng.choice(['dgwood', 'dkribs', 'dgwood', 'dgblock']),
+                        plank_fence(g, side_frame, .2, end - .2, 0, rng.choice(['dgwood', 'dkribs', 'dgwood', 'dgblock']),
                                rng.uniform(1.05, 1.5))
                     if garden is not None:
                         rear = frame(*f(u, fence + side * end), theta)
-                        _fence(g, rear, .2, w - .2, 0, rng.choice(['dgwood', 'dkribs']), rng.uniform(1, 1.4))
+                        plank_fence(g, rear, .2, w - .2, 0, rng.choice(['dgwood', 'dkribs']), rng.uniform(1, 1.4))
                         for k in range(rng.randrange(2, 4)):
                             bu = u + 1.5 + rng.uniform(0, w - 7)
                             by = start + 1.5 + rng.uniform(0, max(.5, back - 6))

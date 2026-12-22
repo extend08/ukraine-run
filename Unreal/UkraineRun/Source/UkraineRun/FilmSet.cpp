@@ -70,6 +70,11 @@ void ADniproPawn::Studio(bool Open)
         Notify(TEXT("Спершу заверши коло або доставку"));
         return;
     }
+    if (Open && !State.Town.FilmSet)
+    {
+        Notify(TEXT("Знімальний майданчик є лише на БАМі"));
+        return;
+    }
     if (Open && !Scenery)
     {
         const auto Scene=DniproSpace::Read(TEXT("Models/Arcade/scene.json"));

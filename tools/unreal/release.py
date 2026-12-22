@@ -65,6 +65,10 @@ def documents() -> dict[str, Path]:
     files.update({path.name: required(path) for path in CREDITS.glob("*.txt")})
     for name in ("city.json", "district.json"):
         files["map-data/" + name] = required(MAP_DATA / name)
+    # The build holds every city prepared on this computer, so it brings their maps too.
+    for about in sorted((CREDITS / "Cities").glob("*/about.json")):
+        slug = about.parent.name
+        files[f"map-data/{slug}.json"] = required(ROOT / "cities" / slug / "map.json")
     return files
 
 

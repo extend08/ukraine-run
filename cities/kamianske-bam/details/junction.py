@@ -5,10 +5,9 @@ import math as m
 from random import Random
 from shapely import Polygon, LineString, Point
 from PIL import Image,ImageDraw
-from .district import rect
-from .yard import frame,beam
-from .frontage import Elevation
-from .wear import font
+from src.frontage import Elevation
+from src.kit import beam, frame, rect
+from src.wear import font
 
 a=.28
 L=frame(1806.78,595.71,a)

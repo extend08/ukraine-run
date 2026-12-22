@@ -2,11 +2,10 @@
 import math
 import random
 from shapely import Polygon
+from .district import MARKED
 
 NIKOPOL=44280553
 DUNAI=44280543
-TOWERS={44280548,324333739}
-SCHOOLS={324330163,324333736,324333733,324345385,44003852,42714875,324333737,324333734,42067500,41359678}
 TITLES={44280554:'dk39'}
 
 class Elevation:
@@ -18,6 +17,7 @@ class Elevation:
         self.H=height
         self.n=floors
         self.sign=sign or TITLES.get(key)
+        self.style=MARKED.get(key,{}).get('style')
         self.rng=random.Random(key*17+int(at(0)[0]*100))
         self.story=(height-.52)/floors
 
@@ -248,11 +248,11 @@ class Elevation:
 
     def render(self):
         L,H,n=self.L,self.H,self.n
-        if self.key<0 or self.key==34208088:
+        if self.key<0 or self.style=='shop':
             self.market()
             return
-        tower=self.key in TOWERS
-        school=self.key in SCHOOLS
+        tower=self.style=='tower'
+        school=self.style=='school'
         material=('dkkidwall' if self.key==324330163 else
                   'dkcreamtiles' if school and self.key!=324345385 else
                   'dkrusset' if self.key==324345385 else 'dkmason')

@@ -585,7 +585,7 @@ void ADniproDistrict::MapGround(FDniproTile& Tile)
     auto* City=Tile.City.Get();
     if (!City) return;
     // Unset cells read as street level. Sunken ground (the ATB forecourt,
-    // src/terrace.py) has no grass above it, so its floor is the highest.
+    // details/terrace.py) has no grass above it, so its floor is the highest.
     Tile.Ground.Init(-1.e6f,Side*Side);
     const FVector2D Origin=Tile.Center-FVector2D(TileHalf,TileHalf);
     for (int32 S=0;S<City->GetNumSections();++S)

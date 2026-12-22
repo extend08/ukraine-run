@@ -1,18 +1,8 @@
 """Procedural materials plus CC0 surfaces from Poly Haven."""
 from .surfaces import extras
-from .school import school_textures
-from .school19 import school19_textures
+from .district import INFO, hook
 from .wear import weathered_tiles
-from .stop import stop_textures
-from .lanes import lane_textures
-from .church import church_textures
-from .dunaiska import dunaiska_textures
-from .garages import garage_textures
-from .junction import corner_textures
-from .nik36 import nik36_textures
-from .nikyard import nikyard_textures
-from .d43 import d43_textures
-from .landmarks import landmark_textures
+from .yard_tiles import garage_textures
 from .fonts import narrow
 import numpy as np
 from PIL import Image, ImageDraw, ImageColor
@@ -32,38 +22,8 @@ COLORS = {
 FACADES = ['#e7c693','#cf8459','#eccd9a','#b87050','#cdb59b','#d59076',
            '#c8c6b0','#dfa674','#a7d4c6','#a04b32','#744536','#b99e7b',
            '#ddd9c8','#bcbab0','#dfddca','#c4d6d3','#a3abb0']
-SIGNS = {
-    'dk45': ('ДУНАЙСЬКА   45', '#124a72','#fffcee'),
-    'dk39': ('ДУНАЙСЬКА   39', '#124a72','#fffcee'),
-    'dk43': ('ДУНАЙСЬКА   43', '#124a72','#fffcee'),
-    'dk36': ('НІКОПОЛЬСЬКА   36', '#124a72','#fffcee'),
-    'dk14': ('ДУНАЙСЬКА   41-А', '#124a72','#fffcee'),
-    'dk42': ('ШКОЛА   №42','#215b86','#fff6d2'),
-    'dk19': ('ШКОЛА   №19','#195383','#ffe392'),
-    'dkkid': ('СВІТЛЯЧОК   №29','#1c705c','#ffec8e'),
-    'dkkut': ('К Ю Т','#1a5c83','#ffffee'),
-    'dkdm': ('МУЗИЧНА ШКОЛА   №3','#743740','#ffeab1'),
-    'dkatb': ('АТБ     МАРКЕТ','#ca2c29','#fdfdfd'),
-    'dkhim': ('ПАЛАЦ КУЛЬТУРИ  «ХІМІК»','#895538','#fbeab5'),
-    'dkfood': ('ПРОДУКТИ','#bc3025','#fffbe5'),
-    'dkbread': ('СВІЖИЙ ХЛІБ','#d5ac62','#fffedd'),
-    'dkkiosk': ('ПРЕСА','#2d6676','#f0eee3'),
-    'dkson': ('С О Н Я Х','#efecd7','#924536'),
-    'dkmarket': ('ОВОЧІ   •   ФРУКТИ','#306745','#ffefd4'),
-    'dklombard': ('Л О М Б А Р Д','#2f8a3c','#ffffff'),
-    'dkmobil': ('МОБІЛИ  •  ЗАПЧАСТИНИ','#c4241d','#ffffff'),
-    'dkgold': ('ЗОЛОТО  •  ТЕХНІКА  •  КРЕДИТ','#f1efe2','#2f6f3a'),
-    'dkmebli': ('МЕБЛІ  1600 м²','#f2d43a','#b8231c'),
-    'dkzabava': ('З А Б А В А','#c1272d','#ffd43b'),
-    'dkural': ('вул. УРАЛЬСЬКА','#155479','#ffffff'),
-    'dktup': ('2    ТУПІК','#1c5263','#fff6da'),
-    'dkbam': ('Б А М','#1c5263','#fff6da'),
-    'dksoc': ('СОЦМІСТО','#1c5263','#fff6da'),
-    'dkvodo': ('ВОДОЛІКАРНЯ','#2a6a86','#f4f7f2'),
-    'dknlo': ('Н  Л  О','#1d4fa8','#ffffff'),
-    'dkidal': ('ЇДАЛЬНЯ   №5','#1c5263','#fff6da'),
-    'dk14s': ('СЕРЕДНЯ ШКОЛА   №14','#195383','#ffe392'),
-}
+# Shop, school and street signs of the city: text, background, letters.
+SIGNS = {name:tuple(sign) for name,sign in INFO.get('signs',{}).items()}
 
 def texture_set():
     rng=np.random.default_rng(1425)
@@ -143,17 +103,7 @@ def texture_set():
         dr.text((256,45),s,font=f,anchor='mm',fill=fg)
         textures[k]=im.resize((512,128),Image.Resampling.LANCZOS)
     textures.update(extras())
-    textures.update(school_textures())
-    textures.update(school19_textures())
-    textures.update(weathered_tiles())
-    textures.update(corner_textures())
-    textures.update(garage_textures())
-    textures.update(dunaiska_textures())
-    textures.update(church_textures())
-    textures.update(stop_textures())
-    textures.update(lane_textures())
-    textures.update(nik36_textures())
-    textures.update(nikyard_textures())
-    textures.update(d43_textures())
-    textures.update(landmark_textures())
+    early,middle,late=hook('textures',default=((),(),()))
+    for tiles in (*early,weathered_tiles,*middle,garage_textures,*late):
+        textures.update(tiles())
     return textures

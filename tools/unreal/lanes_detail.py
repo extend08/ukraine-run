@@ -24,12 +24,11 @@ from shapely import LineString, Point, Polygon, orient_polygons
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from src.district import BUILDINGS, rect
-from src.garages import _block, _rect
-from src.junction import L
-from src.lanes import A, Q
+from src.district import BUILDINGS
+from src.kit import beam, block as _block, frame, local_rect as _rect, rect
 from src.scene import Scene
-from src.yard import beam, frame
+from city_details.junction import L  # cities/kamianske-bam/details
+from city_details.lanes import A, Q
 from tools.unreal.export_world import DEFAULT_OUTPUT, HEADER, SECTION, VERTEX, encode
 
 DATA = DEFAULT_OUTPUT

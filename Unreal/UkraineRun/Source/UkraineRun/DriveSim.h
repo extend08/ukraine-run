@@ -72,10 +72,15 @@ struct DriveSim
     }
 
     // Preserve the street-aligned vehicle heading when looking at a building.
-    void inspectAt(int oneBasedPin, double viewYaw)
+    // A photo view: where to look, its tilt and lens, and how far the view
+    // back is turned aside.
+    void inspectAt(int oneBasedPin, double viewYaw, double viewPitch = -.109, double viewFov = 60., double viewBack = 0.)
     {
         center();
         pin = oneBasedPin;
+        pinPitch = viewPitch;
+        pinFov = viewFov;
+        pinBack = viewBack;
         orbit = angle(viewYaw - yaw);
         eye = viewYaw;
     }
@@ -145,15 +150,14 @@ struct DriveSim
         const double paceTarget = (std::min)(1., std::abs(speed) / (car ? 27. : 17.4));
         pace += (paceTarget - pace) * (snap ? 1. : ease(3.5, dt));
         lens += (std::clamp(zoom, .66, 1.72) - lens) * (snap ? 1. : ease(13, dt));
-        eye = angle(bearing + orbit + (rear ? std::numbers::pi : 0.) - (rear && pin == 19 ? .301 : 0.));
+        eye = angle(bearing + orbit + (rear ? std::numbers::pi : 0.) - (rear && inspecting() ? pinBack : 0.));
         const double sn = std::sin(eye), cs = std::cos(eye);
         if (first)
         {
             const double offset = inspecting() ? .25 : 0.;
             const double height = inspecting() ? 2.43 : car ? 1.58 : ride ? 1.67 : 1.73;
-            const double fov = !inspecting() ? (ride ? 64. : 66.) :
-                pin == 21 ? 66. : pin == 20 ? 67. : pin == 19 ? 61. : pin >= 34 ? 69. : 60.;
-            const double pitch = tilt + (inspecting() ? scenicPitch(pin) - .109 : -.062);
+            const double fov = !inspecting() ? (ride ? 64. : 66.) : pinFov;
+            const double pitch = tilt + (inspecting() ? pinPitch : -.062);
             return {x + offset * sn, y + offset * cs, height, eye, std::clamp(pitch, -1.25, 1.34),
                     fov * (std::min)(1.3, lens), true};
         }
@@ -193,6 +197,7 @@ private:
     double walkEye = 0, walkX = 0, walkY = 0;
     double bearing = 0, pace = 0, lens = 1, clearance = 1, lastX = 0, lastY = 0;
     int pin = 0, lastMode = -1;
+    double pinPitch = 0., pinFov = 60., pinBack = 0.;
     bool cut = true, lastRear = false;
 
     static double ease(double rate, double dt) { return -std::expm1(-rate * dt); }
@@ -200,18 +205,6 @@ private:
     static double slow(double v, double amount)
     {
         return std::copysign((std::max)(0., std::abs(v) - amount), v);
-    }
-
-    static double scenicPitch(int index)
-    {
-        // One-based map pins. Keep views at the same angles as the gallery.
-        static constexpr double angles[] = {
-            0, 0, .235, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            .033, .184, 0, 0, .285, .425, -.023, .242, .345, .213, .153,
-            .266, .097, .131, .161, .152, .2, 0, .34, .428, .28, .48,
-            .226, .33, .03, .411, .345
-        };
-        return index >= 0 && index < static_cast<int>(sizeof(angles) / sizeof(*angles)) ? angles[index] : 0.;
     }
 
     template<class CanMove>

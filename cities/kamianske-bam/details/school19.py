@@ -776,7 +776,7 @@ def _perimeter(front):
 
 def _playground(front):
     """Open paved practice area, striped tubular equipment and climbing arches."""
-    from .yard import beam
+    from src.kit import beam
 
     s = front.s
     blue, red, gold = "dk19bars", "dk19post", "dk19rung"

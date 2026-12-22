@@ -5,9 +5,8 @@ from random import Random
 from PIL import Image, ImageDraw
 from shapely import LineString, Point, Polygon
 
-from .district import rect
-from .wear import font
-from .yard import beam, frame
+from src.kit import beam, frame, rect
+from src.wear import font
 
 
 def stop_textures():
@@ -220,7 +219,7 @@ def shelter_frame():
     follows the tram track there, with the shelter's back clear of the hedge
     bed and its front clear of the tram."""
     from . import terrace
-    from .district import TRAM
+    from src.district import TRAM
     at, local, W = terrace.frame()
     track = LineString(TRAM)
     q = track.interpolate(track.project(Point(at(W/2+5., 31.))))

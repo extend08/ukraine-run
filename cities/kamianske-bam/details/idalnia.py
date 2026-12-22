@@ -6,8 +6,7 @@ seventies, as at the other stops along the avenue.
 from math import atan2
 from random import Random
 from shapely import Polygon
-from .district import rect
-from .yard import beam, frame
+from src.kit import beam, frame, rect
 
 A, B = (486, 1419), (518, 1300)
 

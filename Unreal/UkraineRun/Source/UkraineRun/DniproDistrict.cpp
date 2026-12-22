@@ -49,6 +49,84 @@ static bool HasScan(const FString& Slug)
     };
     return Labels.Contains(Slug);
 }
+static const TCHAR* TownSection=TEXT("UkraineRun.City");
+
+static bool Ready(const FString& Slug)
+{
+    return !Slug.IsEmpty() && Slug.Len()<64 && !Slug.Contains(TEXT("..")) && !Slug.Contains(TEXT("/")) && !Slug.Contains(TEXT("\\")) &&
+        FPaths::FileExists(FPaths::Combine(FPaths::ProjectContentDir(),TEXT("DniproData/Cities"),Slug,TEXT("world.json")));
+}
+
+static FString& Chosen()
+{
+    static FString Slug=[]{
+        FString Wanted;
+        if (FParse::Value(FCommandLine::Get(),TEXT("City="),Wanted))
+        {
+            if (!Ready(Wanted) && Wanted!=TEXT("kamianske-bam"))
+                UE_LOG(LogTemp,Error,TEXT("City %s is not built. Run Add-City.cmd %s"),*Wanted,*Wanted);
+        }
+        else if (GConfig) GConfig->GetString(TownSection,TEXT("Folder"),Wanted,GGameUserSettingsIni);
+        return Ready(Wanted)?Wanted:FString();
+    }();
+    return Slug;
+}
+
+const FString& Town() { return Chosen(); }
+
+void ChooseTown(const FString& Slug,bool Remember)
+{
+    Chosen()=Ready(Slug)?Slug:FString();
+    if (!GConfig || !Remember) return;
+    GConfig->SetString(TownSection,TEXT("Folder"),*Chosen(),GGameUserSettingsIni);
+    GConfig->Flush(false,GGameUserSettingsIni);
+}
+
+TArray<FString> InstalledTowns()
+{
+    TArray<FString> Folders;
+    IFileManager::Get().FindFiles(Folders,*FPaths::Combine(FPaths::ProjectContentDir(),TEXT("DniproData/Cities/*")),false,true);
+    Folders.RemoveAll([](const FString& Slug){ return !Ready(Slug); });
+    Folders.Sort();
+    return Folders;
+}
+
+FString Path(const FString& File)
+{
+    const FString Root=FPaths::Combine(FPaths::ProjectContentDir(),TEXT("DniproData"));
+    if (!Town().IsEmpty())
+    {
+        static const TSet<FString> Own={TEXT("world"),TEXT("fleet"),TEXT("lumen"),TEXT("Models/beach"),
+            TEXT("Models/lanes_detail"),TEXT("Models/street_detail"),TEXT("Models/street_bodies")};
+        if (File.StartsWith(TEXT("World/")) || Own.Contains(FPaths::GetBaseFilename(File,false)))
+            return FPaths::Combine(Root,TEXT("Cities"),Town(),File);
+    }
+    return FPaths::Combine(Root,File);
+}
+
+bool Exists(const FString& File) { return FPaths::FileExists(Path(File)); }
+
+// A texture of the city itself, or else the one all cities share.
+static FString TextureFile(const FString& Slug,bool& Shared)
+{
+    Shared=Town().IsEmpty();
+    if (!Shared)
+        for (const TCHAR* Kind:{TEXT(".jpg"),TEXT(".png")})
+        {
+            const FString Own=FPaths::Combine(FPaths::ProjectContentDir(),TEXT("DniproData/Cities"),Town(),TEXT("Textures"),Slug+Kind);
+            if (FPaths::FileExists(Own)) return Own;
+        }
+    Shared=true;
+    const FString Name=Path(TEXT("Textures/")+Slug);
+    return Name+(FPaths::FileExists(Name+TEXT(".jpg"))?TEXT(".jpg"):TEXT(".png"));
+}
+
+// A Lumen cell by its name in lumen.json, which may start with a folder.
+static FString LumenAsset(const FString& Name)
+{
+    return FString::Printf(TEXT("/Game/Dnipro/Lumen/%s.%s"),*Name,*FPaths::GetCleanFilename(Name));
+}
+
 TSharedPtr<FJsonObject> Read(const FString& File)
 {
     FString Raw;
@@ -517,9 +595,9 @@ UMaterialInstanceDynamic* ADniproDistrict::Surface(const FString& Slug)
     auto* Mat=UMaterialInstanceDynamic::Create(Parent,this);
     if (Slug!=TEXT("white"))
     {
-        FString Name=DniproSpace::Path(TEXT("Textures/")+Slug);
-        Name+=FPaths::FileExists(Name+TEXT(".jpg"))?TEXT(".jpg"):TEXT(".png");
-        UTexture2D* Tex=DniproSpace::WorldTexture(Slug,Name);
+        bool Shared=true;
+        const FString Name=DniproSpace::TextureFile(Slug,Shared);
+        UTexture2D* Tex=Shared?DniproSpace::WorldTexture(Slug,Name):nullptr;
         if (!Tex && (Tex=FImageUtils::ImportFileAsTexture2D(Name))!=nullptr)
         {
             Tex->AddressX=TA_Wrap;
@@ -707,6 +785,9 @@ void ADniproDistrict::Plant(const FJsonObject& Data)
             });
             if (Cell) Cell->Flora.Add({FName(F[0]->AsString()),At,float(F[4]->AsNumber()),float(F[5]->AsNumber())});
         }
+    // A tree on the very edge of the map belongs to the last tile.
+    double North=-1.e9,East=-1.e9;
+    for (const auto& T:Tiles) { North=FMath::Max(North,T.Center.X+6999.); East=FMath::Max(East,T.Center.Y+6999.); }
     for (const auto& Value:Data.GetArrayField(TEXT("trees")))
     {
         const auto& R=Value->AsArray();
@@ -715,8 +796,8 @@ void ADniproDistrict::Plant(const FJsonObject& Data)
         const int32 Species=Kind==7?2:H<3.25?3:((Kind==4||Kind==1)&&H>=12)?1:0;
         const FVector At=DniproSpace::Location(X,Y);
         const auto Cell=Tiles.FindByPredicate([&](const FDniproTile& T){
-            return FMath::Abs(T.Center.X-At.X)<=7000. &&
-                FMath::Abs(T.Center.Y-FMath::Min(At.Y,111999.))<=7000.;
+            return FMath::Abs(T.Center.X-FMath::Min(At.X,North))<=7000. &&
+                FMath::Abs(T.Center.Y-FMath::Min(At.Y,East))<=7000.;
         });
         if (Cell)
         {
@@ -832,14 +913,14 @@ bool ADniproDistrict::Load(const FJsonObject& Data)
     LoadScans();
     // Hidden copies of the blocks for Lumen, baked by Tools/lumen_proxies.py.
     // Without them the game still runs, lit by screen traces and the sky only.
-    if (FPaths::FileExists(DniproSpace::Path(TEXT("lumen.json"))))
+    if (DniproSpace::Exists(TEXT("lumen.json")))
         if (const auto Cells=DniproSpace::Read(TEXT("lumen.json")))
             for (const auto& Item:Cells->GetObjectField(TEXT("tiles"))->Values)
             {
                 auto& Names=LumenCells.Add(Item.Key);
                 for (const auto& Name:Item.Value->AsArray()) Names.Add(Name->AsString());
             }
-    if (FPaths::FileExists(DniproSpace::Path(TEXT("lumen.json"))))
+    if (DniproSpace::Exists(TEXT("lumen.json")))
         if (const auto Cells=DniproSpace::Read(TEXT("lumen.json")))
         {
             const TArray<TSharedPtr<FJsonValue>>* Kinds=nullptr;
@@ -853,10 +934,15 @@ bool ADniproDistrict::Load(const FJsonObject& Data)
         for (auto& Part:Plants[I]) DniproSpace::CurveSprays(Part);
     }
     Plant(Data);
-    const auto Beach=DniproSpace::Read(TEXT("Models/beach.json"));
-    if (Beach) Plant(*Beach);
+    // Finished models a city adds to its tiles, with their own plants.
     if (!Model(TEXT("Models/street_detail.dmesh"))) return false;
-    if (!Model(TEXT("Models/beach.dmesh")) || !Model(TEXT("Models/lanes_detail.dmesh"))) return false;
+    for (const auto& Name:Data.GetObjectField(TEXT("city"))->GetArrayField(TEXT("models")))
+    {
+        const FString File=TEXT("Models/")+Name->AsString();
+        const auto Extra=DniproSpace::Read(File+TEXT(".json"));
+        if (Extra && Extra->HasField(TEXT("trees"))) Plant(*Extra);
+        if (!Model(File+TEXT(".dmesh"))) return false;
+    }
     return true;
 }
 
@@ -913,7 +999,9 @@ void ADniproDistrict::UpdateNeighborhood(const FVector& Center,bool Immediate)
 void ADniproDistrict::PreviewBAM()
 {
     const auto Data=DniproSpace::Read(TEXT("world.json"));
-    if (Data && Load(*Data)) UpdateNeighborhood(DniproSpace::Location(1846.5,316),true);
+    if (!Data || !Load(*Data)) return;
+    const auto& Start=Data->GetArrayField(TEXT("start"));
+    UpdateNeighborhood(DniproSpace::Location(Start[0]->AsNumber(),Start[1]->AsNumber()),true);
 }
 
 void ADniproDistrict::ShelterTile(FDniproTile& Tile)
@@ -922,7 +1010,7 @@ void ADniproDistrict::ShelterTile(FDniproTile& Tile)
     if (!Names) return;
     for (const auto& Name:*Names)
     {
-        const FString Asset=FString::Printf(TEXT("/Game/Dnipro/Lumen/%s.%s"),*Name,*Name);
+        const FString Asset=DniproSpace::LumenAsset(Name);
         auto* Shape=LoadObject<UStaticMesh>(nullptr,*Asset);
         if (!Shape)
         {
@@ -957,7 +1045,7 @@ void ADniproDistrict::ShadeGrove(FDniproTile& Tile)
     for (int32 I=0;I<4 && I<LumenPlants.Num();++I)
     {
         if (Tile.Plants[I].IsEmpty()) continue;
-        const FString Asset=FString::Printf(TEXT("/Game/Dnipro/Lumen/%s.%s"),*LumenPlants[I],*LumenPlants[I]);
+        const FString Asset=DniproSpace::LumenAsset(LumenPlants[I]);
         auto* Shape=LoadObject<UStaticMesh>(nullptr,*Asset);
         if (!Shape) continue;
         auto* Copy=NewObject<UInstancedStaticMeshComponent>(this,NAME_None,RF_Transient);
@@ -1046,7 +1134,7 @@ static bool SaveCell(const FString& Name,const TArray<FDniproPart>& Parts,const 
 
     UPackage* Package=CreatePackage(*PackageName);
     Package->FullyLoad();
-    UStaticMesh* Asset=NewObject<UStaticMesh>(Package,FName(*Name),RF_Public|RF_Standalone);
+    UStaticMesh* Asset=NewObject<UStaticMesh>(Package,FName(*FPaths::GetCleanFilename(Name)),RF_Public|RF_Standalone);
     FStaticMeshSourceModel& Source=Asset->AddSourceModel();
     auto& Build=Source.BuildSettings;
     Build.bRecomputeNormals=false;
@@ -1104,6 +1192,8 @@ int32 UDniproBake::BakeLumenProxies(bool bOnlyMissing)
     DniproSpace::ReadTiles(*World,Tiles);
     constexpr double Cell=3500.,Half=7000.;
     constexpr int32 Side=4;
+    // The first city keeps its cells in Lumen itself, the others in folders.
+    const FString Folder=DniproSpace::Town().IsEmpty()?FString():DniproSpace::Town()+TEXT("/");
     const auto Index=MakeShared<FJsonObject>();
     int32 Count=0,Built=0;
     for (const auto& Tile:Tiles)
@@ -1139,7 +1229,7 @@ int32 UDniproBake::BakeLumenProxies(bool bOnlyMissing)
             int32 Triangles=0;
             for (const auto& List:Buckets[C]) Triangles+=List.Num();
             if (!Triangles) continue;
-            const FString Name=FString::Printf(TEXT("L_%s_%d"),*Stem,C);
+            const FString Name=Folder+FString::Printf(TEXT("L_%s_%d"),*Stem,C);
             Names.Add(MakeShared<FJsonValueString>(Name));
             ++Count;
             if (!DniproSpace::SaveCell(Name,Parts,Buckets[C],bOnlyMissing,Placeholder,Built)) return -1;
@@ -1180,7 +1270,7 @@ int32 UDniproBake::BakeLumenProxies(bool bOnlyMissing)
     TArray<UStaticMesh*> Batch;
     for (int32 I=0;I<All.Num();++I)
     {
-        const FString Asset=FString::Printf(TEXT("/Game/Dnipro/Lumen/%s.%s"),*All[I],*All[I]);
+        const FString Asset=DniproSpace::LumenAsset(All[I]);
         if (auto* Shape=LoadObject<UStaticMesh>(nullptr,*Asset)) Batch.Add(Shape);
         if (Batch.Num()==256 || I+1==All.Num())
         {

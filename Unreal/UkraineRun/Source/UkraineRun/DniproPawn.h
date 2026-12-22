@@ -130,6 +130,8 @@ private:
     void AudioStatus();
     int32 BreakFrame=-1,TestShop=0;
     void ValidateSet();
+    int32 TownTick=-1;
+    void ValidateTowns(APlayerController* PC);
     void RenderSound(bool Finish);
     TArray<FDniproStreet> Streets;
     TArray<FNeighbour> Neighbours;
@@ -243,6 +245,8 @@ private:
     double Elapsed=0;
     void Notify(const FString& Line,float Duration=2.6f);
     bool LoadScene();
+    bool LoadTown(const FJsonObject& Data);
+    void MoveTo(const FString& Slug);
     void Sync(bool Immediate,double Delta);
     void Travel(int32 Index,bool Tour=false);
     void Target(const FVector2D& P,const FString& Name);

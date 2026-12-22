@@ -13,12 +13,16 @@
 #include "Engine/DirectionalLight.h"
 #include "Components/DirectionalLightComponent.h"
 #include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 
 namespace
 {
@@ -40,16 +44,12 @@ void PositionBody(const FDniproVehicle& Vehicle)
         DniproSpace::Location(Vehicle.Position.X,Vehicle.Position.Y,Vehicle.Height),
         FRotator(0,FMath::RadiansToDegrees(Vehicle.Heading),0));
 }
-struct FReference
+TArray<int32> Whole(const FJsonObject& Data,const TCHAR* Key)
 {
-    double East,North,Departure,View,Pitch;
-    const TCHAR* Name;
-};
-constexpr FReference Extra[]={
-    {2191.87,752.57,283.685,302.,-.07,TEXT("Пляж БАМу • поміст")},
-    {1535.12,280.51,286.,324.,.008,TEXT("2-й Вечірній провулок")},
-    {1802.02,563.13,106.,60.,.024,TEXT("АТБ • сходи з боку ринку")}
-};
+    TArray<int32> Result;
+    for (const auto& V:Data.GetArrayField(Key)) Result.Add(int32(V->AsNumber())-1);
+    return Result;
+}
 }
 
 FVector2D FDniproTransit::Sample(double D) const
@@ -114,11 +114,110 @@ void ADniproPawn::BeginPlay()
     if (FParse::Param(FCommandLine::Get(),TEXT("DniproBreakTest"))) BreakFrame=0;
     if (FParse::Param(FCommandLine::Get(),TEXT("DniproCheck"))) TestTick=0;
     if (FParse::Param(FCommandLine::Get(),TEXT("DniproFightTest"))) FightTick=0;
+    if (FParse::Param(FCommandLine::Get(),TEXT("DniproTownTest"))) TownTick=0;
     if (FParse::Param(FCommandLine::Get(),TEXT("DniproFilm"))) FilmTick=0;
     DemoTest=FParse::Param(FCommandLine::Get(),TEXT("DniproImpactTest"));
     if (DemoTest || FParse::Param(FCommandLine::Get(),TEXT("DniproReel"))) DemoTick=0;
 #endif
     UE_LOG(LogTemp,Display,TEXT("DNIPRO_READY pins=%d cars=%d transit=%d"),State.Pins.Num(),Vehicles.Num()-1,Traffic.Num());
+}
+
+// Places, routes and names of the city. The numbers in the file count from 1.
+bool ADniproPawn::LoadTown(const FJsonObject& Data)
+{
+    const TSharedPtr<FJsonObject>* Found=nullptr;
+    const auto& Edge=Data.GetArrayField(TEXT("bounds"));
+    if (!Data.TryGetObjectField(TEXT("city"),Found) || Edge.Num()!=4)
+    {
+        UE_LOG(LogTemp,Error,TEXT("world.json is from an older version. Run Setup.cmd"));
+        return false;
+    }
+    const auto& Info=**Found;
+    auto& Town=State.Town;
+    Town=FDniproTown();
+    Town.MinX=Edge[0]->AsNumber(); Town.MinY=Edge[1]->AsNumber();
+    Town.MaxX=Edge[2]->AsNumber(); Town.MaxY=Edge[3]->AsNumber();
+    Walls.area(Town.MinX,Town.MinY,Town.MaxX,Town.MaxY);
+    Town.Slug=Info.GetStringField(TEXT("slug"));
+    Town.Title=Info.GetStringField(TEXT("title"));
+    Town.Name=Info.GetStringField(TEXT("name"));
+    Town.Caption=Info.GetStringField(TEXT("caption"));
+    Town.Greeting=Info.GetStringField(TEXT("greeting"));
+    Town.Radio=Info.GetStringField(TEXT("radio"));
+    Town.FilmSet=Info.GetBoolField(TEXT("filmSet"));
+    const FValues* Shore=nullptr;
+    if (Info.TryGetArrayField(TEXT("beach"),Shore) && Shore->Num()==2) Town.Beach=LinePoints(*Shore);
+    const auto& Places=Data.GetArrayField(TEXT("places"));
+    const auto& Views=Info.GetArrayField(TEXT("views"));
+    if (Places.IsEmpty() || Places.Num()!=Views.Num()) return false;
+    State.Pins.Reset();
+    for (int32 I=0;I<Places.Num();++I)
+    {
+        const auto& V=Places[I]->AsArray();
+        const auto& W=Views[I]->AsArray();
+        auto& Pin=State.Pins.Add_GetRef(FDniproPin{XY(V),V[3]->AsString(),V[4]->AsNumber()});
+        Pin.Ride=Dnipro::mapYaw(W[0]->AsNumber());
+        Pin.Scenic=!W[1]->IsNull();
+        if (Pin.Scenic) Pin.Look=Dnipro::mapYaw(W[1]->AsNumber());
+        Pin.Pitch=W[2]->AsNumber(); Pin.Fov=W[3]->AsNumber(); Pin.Back=W[4]->AsNumber();
+    }
+    Town.Start=FMath::Clamp(int32(Info.GetNumberField(TEXT("start")))-1,0,State.Pins.Num()-1);
+    Town.Shortcuts=Whole(Info,TEXT("shortcuts"));
+    Town.Labels=Whole(Info,TEXT("labels"));
+    const auto& Job=*Info.GetObjectField(TEXT("delivery"));
+    Town.Stops=Whole(Job,TEXT("stops"));
+    for (const auto& V:Job.GetArrayField(TEXT("seconds"))) Town.StopSeconds.Add(V->AsNumber());
+    Town.StopHint=Job.GetStringField(TEXT("hint"));
+    if (Town.Stops.Num()!=Town.StopSeconds.Num()) return false;
+    for (const auto* List:{&Town.Shortcuts,&Town.Labels,&Town.Stops})
+        for (const int32 I:*List) if (!State.Pins.IsValidIndex(I)) return false;
+    if (Info.TryGetObjectField(TEXT("tour"),Found))
+    {
+        const auto& Loop=**Found;
+        Town.TourPlace=int32(Loop.GetNumberField(TEXT("place")))-1;
+        Town.TourRide=Dnipro::mapYaw(Loop.GetNumberField(TEXT("heading")));
+        Town.TourName=Loop.GetStringField(TEXT("name"));
+        Town.TourDone=Loop.GetStringField(TEXT("done"));
+        for (const auto& Row:Loop.GetArrayField(TEXT("points")))
+        {
+            const auto& P=Row->AsArray();
+            Town.Tour.Add(FDniproTurn{XY(P),P[2]->AsNumber(),P[3]->AsString()});
+        }
+    }
+    for (const auto& Row:Info.GetArrayField(TEXT("areas")))
+    {
+        const auto& A=*Row->AsObject();
+        auto& Area=Town.Areas.AddDefaulted_GetRef();
+        Area.Name=A.GetStringField(TEXT("name"));
+        Area.Label=XY(A.GetArrayField(TEXT("label")));
+        const FValues* Box=nullptr;
+        if (!A.TryGetArrayField(TEXT("box"),Box) || Box->Num()!=4) continue;
+        double* Sides[]={&Area.Box.Min.X,&Area.Box.Min.Y,&Area.Box.Max.X,&Area.Box.Max.Y};
+        for (int32 I=0;I<4;++I) if (!(*Box)[I]->IsNull()) *Sides[I]=(*Box)[I]->AsNumber();
+    }
+    // The list of cities: the first one, then the folders of DniproData/Cities.
+    State.Towns.Reset();
+    State.Towns.Add({FString(),TEXT("Кам’янське • БАМ")});
+    for (const auto& Slug:DniproSpace::InstalledTowns())
+    {
+        FString Raw,Title=Slug;
+        TSharedPtr<FJsonObject> About;
+        if (FFileHelper::LoadFileToString(Raw,*FPaths::Combine(FPaths::ProjectContentDir(),TEXT("DniproData/Cities"),Slug,TEXT("about.json"))) &&
+            FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Raw),About) && About)
+            About->TryGetStringField(TEXT("title"),Title);
+        State.Towns.Add({Slug,Title});
+    }
+    return true;
+}
+
+// The level is the same for all cities: only the data folder changes.
+void ADniproPawn::MoveTo(const FString& Slug)
+{
+    State.TownsOpen=State.MapOpen=false;
+    if (Slug==DniproSpace::Town()) return;
+    DniproSpace::ChooseTown(Slug,TownTick<0);
+    UE_LOG(LogTemp,Display,TEXT("DNIPRO_CITY %s"),Slug.IsEmpty()?TEXT("kamianske-bam"):*Slug);
+    UGameplayStatics::OpenLevel(this,TEXT("/Game/Dnipro/BAM"));
 }
 
 bool ADniproPawn::LoadScene()
@@ -128,7 +227,7 @@ bool ADniproPawn::LoadScene()
     if (!Data||!Fleet) return false;
     for (TActorIterator<ADniproDistrict> It(GetWorld()); It; ++It) { City=*It; break; }
     if (!City) City=GetWorld()->SpawnActor<ADniproDistrict>();
-    if (!City || !City->Load(*Data)) return false;
+    if (!LoadTown(*Data) || !City || !City->Load(*Data)) return false;
     auto AddPolys=[this](const FValues& List,bool Solid,bool Camera)
     {
         for (const auto& Poly:List)
@@ -146,25 +245,12 @@ bool ADniproPawn::LoadScene()
     AddPolys(Data->GetArrayField(TEXT("solids")),true,false);
     AddPolys(Data->GetArrayField(TEXT("water")),true,false);
     AddPolys(Data->GetArrayField(TEXT("cameraWalls")),false,true);
-    for (auto File:{TEXT("Models/beach.json"),TEXT("Models/lanes_detail.json")})
+    for (const auto& Name:Data->GetObjectField(TEXT("city"))->GetArrayField(TEXT("models")))
     {
-        const auto Decoration=DniproSpace::Read(File);
+        const auto Decoration=DniproSpace::Read(TEXT("Models/")+Name->AsString()+TEXT(".json"));
         if (!Decoration) return false;
         AddPolys(Decoration->GetArrayField(TEXT("solids")),true,false);
     }
-    // The first 42 places, then the three reference views (keys 5-7), then
-    // the places of the wider map. Existing pin numbers never move.
-    const auto& Places=Data->GetArrayField(TEXT("places"));
-    if (Places.Num()<42) return false;
-    auto AddPlace=[&](const TSharedPtr<FJsonValue>& Pin)
-    {
-        const auto& V=Pin->AsArray();
-        State.Pins.Add(FDniproPin{XY(V),V[3]->AsString(),V[4]->AsNumber()});
-    };
-    for (int32 I=0;I<42;++I) AddPlace(Places[I]);
-    for (const auto& Site:Extra)
-        State.Pins.Add(FDniproPin{FVector2D(Site.East,Site.North),Site.Name,7});
-    for (int32 I=42;I<Places.Num();++I) AddPlace(Places[I]);
     TArray<TArray<FVector2D>> Lanes;
     for (const auto& Road:Data->GetArrayField(TEXT("roads")))
     {
@@ -191,7 +277,7 @@ bool ADniproPawn::LoadScene()
     Honda.Body=City->Model(TEXT("Models/scooter.dmesh"));
     Honda.Name=TEXT("Honda Tact AF24");
     Honda.Position=XY(Data->GetArrayField(TEXT("start")));
-    Honda.Heading=Dnipro::departureYaw(4);
+    Honda.Heading=Dnipro::mapYaw(Data->GetArrayField(TEXT("start"))[2]->AsNumber());
     // Measured on scooter.dmesh: seat top 80 cm (the hip joint sits 17 cm
     // over it), footboard 25 cm, grips
     // 29 cm either side at 99 cm.
@@ -243,8 +329,13 @@ bool ADniproPawn::LoadScene()
     Homes=Vehicles;
     const TCHAR* Files[]={TEXT("bus_a"),TEXT("bus_b"),TEXT("tram_a"),TEXT("tram_b")};
     const double Speeds[]={9.4,10.5,7.6,8.3},Offsets[]={10,34,1535,3508};
+    // A city may have fewer bus circuits and no tram at all.
+    const auto& Circuits=Data->GetArrayField(TEXT("buses"));
     for (int32 I=0;I<4;++I)
     {
+        auto Track=I>=2?LinePoints(Data->GetArrayField(TEXT("tram"))):
+            Circuits.IsValidIndex(I)?LinePoints(Circuits[I]->AsArray()):TArray<FVector2D>();
+        if (Track.Num()<2) continue;
         auto& Unit=Traffic.AddDefaulted_GetRef();
         Unit.Vehicle.Body=City->Model(FString::Printf(TEXT("Models/%s.dmesh"),Files[I]));
         if (!Unit.Vehicle.Body) return false;
@@ -255,9 +346,7 @@ bool ADniproPawn::LoadScene()
         Unit.Vehicle.Length=Lengths[I];
         Unit.Rate=Speeds[I];
         Unit.Offset=Offsets[I];
-        Unit.Track=LinePoints(I<2?Data->GetArrayField(TEXT("buses"))[I]->AsArray():
-                                  Data->GetArrayField(TEXT("tram")));
-        if (Unit.Track.Num()<2) return false;
+        Unit.Track=MoveTemp(Track);
         if (!Unit.Track[0].Equals(Unit.Track.Last(),.001))
         {
             const FVector2D First=Unit.Track[0];
@@ -266,7 +355,10 @@ bool ADniproPawn::LoadScene()
         Unit.Distances.Add(0.);
         for (int32 N=1;N<Unit.Track.Num();++N)
             Unit.Distances.Add(Unit.Distances.Last()+FVector2D::Distance(Unit.Track[N],Unit.Track[N-1]));
-        if (Unit.Distances.Last()<=0) return false;
+        const double Total=Unit.Distances.Last();
+        if (Total<=0) return false;
+        // Two trams on one short loop keep half of it between them.
+        if (I==3 && std::abs(std::remainder(Offsets[3]-Offsets[2],Total))<200.) Unit.Offset=Offsets[2]+Total*.5;
         Unit.Update(0);
     }
     CityAudio->BindDistrict(*Data,Traffic,Neighbours);
@@ -567,9 +659,8 @@ void ADniproPawn::Travel(int32 Index,bool Tour)
     if (!State.Pins.IsValidIndex(Index)) return;
     if (State.Studio) Studio(false);
     FVector2D At=State.Pins[Index].At;
-    const int32 Pin=Index+1;
-    const auto* Site=Index>=42 && Index<42+int32(UE_ARRAY_COUNT(Extra))?&Extra[Index-42]:nullptr;
-    const double Heading=Tour?Dnipro::TourYaw:Site?Dnipro::mapYaw(Site->Departure):Dnipro::departureYaw(Pin);
+    const auto Site=State.Pins[Index];
+    const double Heading=Tour?State.Town.TourRide:Site.Ride;
     if (Busy(At.X,At.Y,.59,0))
     {
         bool Found=false;
@@ -586,14 +677,13 @@ void ADniproPawn::Travel(int32 Index,bool Tour)
     Vehicles[0].Position=At;
     Vehicles[0].Heading=Heading;
     Ride(0);
-    if (!Tour && (Site || Dnipro::scenicPin(Pin)))
+    if (!Tour && Site.Scenic)
     {
-        State.Sim.inspectAt(Pin,Site?Dnipro::mapYaw(Site->View):Dnipro::scenicYaw(Pin));
-        if (Site) State.Sim.tilt=Site->Pitch+.109;
+        State.Sim.inspectAt(Index+1,Site.Look,Site.Pitch,Site.Fov,Site.Back);
         Sync(true,0);
     }
     Target(FVector2D::ZeroVector,TEXT(""));
-    Notify(Tour?FString(TEXT("АТБ → гаражі → школа №19 → АТБ")):State.Pins[Index].Name);
+    Notify(Tour?State.Town.TourName:Site.Name);
     UpdateTask(0);
 }
 
@@ -606,8 +696,8 @@ void ADniproPawn::ResetRide()
     ResetVehicleDamage();
     ResetDamageScene();
     Vehicles=Homes;
-    State.Selected=3;
+    State.Selected=State.Town.Start;
     Ride(0);
     Target(State.Pins[0].At,State.Pins[0].Name);
-    Notify(TEXT("БАМ  /  Дунайська, 45"));
+    Notify(State.Town.Greeting);
 }

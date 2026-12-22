@@ -5,14 +5,12 @@ and individual gates are reconstructed from the supplied street views.
 """
 
 from math import atan2, cos, dist, pi, sin, tau
-from pathlib import Path
 from random import Random
 
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
 from shapely import Point, Polygon
 
-from .yard import beam, frame
+from src.kit import (beam, frame, block as _block, cottage as _cottage, local_bounds as _local_bounds,
+                     local_rect as _rect, plank_fence as _fence, pole as _pole, pothole as _pit, spans as _wires)
 
 
 # The long front runs from x=-375.7 to 0. The short return faces Dunaiska.
@@ -27,157 +25,6 @@ HOUSES = {
     331638053, 331638049, 331638066, 331638069, 331638059,
 }
 SIDESTREETS = {324348510,324348511,326453777,326453778,331646294}
-
-
-def garage_textures():
-    """Draw tiled concrete, old painted doors and roofing without photo crops."""
-    rng = Random(2945)
-    noise = np.random.default_rng(571)
-
-    def weather(img, grains=6, stains=11, base=0):
-        w,h=img.size
-        a=np.array(img,dtype=np.float32)
-        y=np.linspace(0,1,h,dtype=np.float32)[:,None]
-        shade=noise.normal(0,grains,(h,w))
-        for scale,power in ((8,.65),(34,.4),(97,.24)):
-            field=noise.normal(0,stains,(scale,scale)).astype('f')
-            shade += power*np.asarray(Image.fromarray(field).resize((w,h),Image.Resampling.BICUBIC))
-        shade-=base*(y**6+.75*(1-y)**17)
-        return Image.fromarray(np.clip(a+shade[...,None],0,255).astype('uint8'))
-
-    def blocks(base, rows, cols, mortar):
-        tile=Image.new('RGB',(512,512),mortar)
-        d=ImageDraw.Draw(tile)
-        for j in range(rows):
-            w,h=512/cols,512/rows
-            for i in range(-1,cols):
-                x=(i+.5*(j%2))*w
-                shift=rng.randint(-12,11)
-                c=tuple(v+shift for v in base)
-                d.rectangle((x+1,h*j+1,x+w-1,h*(j+1)-1),fill=c)
-                d.line((x+2,h*j+2,x+w-3,h*j+2),fill=tuple(v+17 for v in c))
-        return tile
-
-    out={'dgblock':weather(blocks((191,181,160),12,6,'#766a5a')),
-         'dgwhite':weather(blocks((218,218,204),20,9,'#aca292'),5,14)}
-    colors=((209,213,214),(175,182,187),(211,206,196),(157,65,55),
-            (135,147,153),(174,163,146),(145,155,159),(191,190,185),
-            (113,137,66),(167,181,178),(138,139,139))
-    for k,base in enumerate(colors):
-        panel=blocks((237,238,237),22,13,'#c7c9c9')
-        d=ImageDraw.Draw(panel)
-        for _ in range(165):
-            x,y=rng.randrange(512),rng.randrange(512)
-            r=rng.uniform(2,26)
-            d.ellipse((x-r*1.5,y-r,x+r*1.5,y+r),fill=rng.choice(('#ecebe8','#e8e6e5','#eeede8')))
-        d.rectangle((0,0,511,16),fill='#746e61')
-        d.rectangle((42,79,468,511),fill='#5b554e')
-        d.rectangle((46,88,464,511),fill=base)
-        d.rectangle((45,84,465,98),fill=tuple(c-36 for c in base))
-        d.line((48,100,464,100),fill='#ece6d6',width=2)
-        # Pitting starts at seams, hinges and the bottom edge of the door.
-        for _ in range(620):
-            x=rng.randrange(49,461)
-            y=508-int(338*rng.random()**4)
-            d.line((x,y,x+rng.randrange(-2,3),y+rng.randrange(1,9)),
-                   fill=rng.choice(('#806147','#9a7761','#b19981','#716960')),width=rng.choice((1,1,2)))
-        for side in [46,257,460]:
-            d.line((side,92,side,510),fill='#49443e',width=3)
-            d.line((side+2,100,side+2,509),fill='#d6d1c5',width=2)
-        for x in [49,455]:
-            for y in [141,280,439]:
-                d.rectangle((x-5,y-13,x+6,y+13),fill='#62594e')
-                d.rectangle((x-3,y-12,x,y+12),fill='#aea89e')
-                for _ in range(8):
-                    u=x+rng.randrange(-6,7)
-                    d.line((u,y+12,u,y+rng.randint(14,59)),fill='#966d54')
-        if k%2==0:
-            d.rectangle((279,152,432,505),outline='#786f60',width=2)
-        if k not in (2,4,8,10):
-            d.line((50,301,461,301),fill='#64594e',width=4)
-            d.line((50,298,461,298),fill='#ded8c9',width=2)
-        if k in (6,7):
-            for x in (48,460):
-                for y in (92,506):
-                    d.line((x,y,255,300),fill='#686761',width=10)
-                    d.line((x,y-2,255,298),fill=base,width=7)
-                    d.line((x,y-5,255,295),fill='#d4d6d5',width=2)
-        d.rectangle((239,292,276,302),fill='#35322d')
-        d.rectangle((252,307,266,322),fill='#494436')
-        d.rectangle((356,48,406,60),fill='#454541')
-        for i in range(5): d.line((360+i*9,47,360+i*9,60),fill='#abaaa3',width=3)
-        out['dgbay'+str(k)]=weather(panel,5,12,37)
-
-    # A single sheet for the stencilled garage numbers. No street-view crops.
-    nums=Image.new('RGB',(1024,512),'#aaada9')
-    d=ImageDraw.Draw(nums)
-    path=Path('C:/Windows/Fonts/ARIALBD.TTF')
-    font=ImageFont.truetype(str(path) if path.exists() else 'DejaVuSans-Bold.ttf',30)
-    for i in range(112):
-        x,y=(i%8)*128,(i//8)*32
-        d.rectangle((x,y,x+127,y+31),fill=colors[4] if i==83 else '#c2c4c0')
-        d.text((x+64,y+15),str(158-i),font=font,anchor='mm',fill='#24211d')
-    out['dgnums']=weather(nums,5,8)
-    out['dgvault']=weather(blocks((36,35,33),16,8,'#171715'),6,11,17)
-    out['dgoil']=weather(Image.new('RGB',(256,256),'#282626'),3,12,20)
-    steel=Image.new('RGB',(256,256),'#9d9f97')
-    d=ImageDraw.Draw(steel)
-    for x in range(8,256,32):
-        d.line((x,0,x,256),fill='#70706b')
-        d.line((x+1,0,x+1,256),fill='#c4c2b9')
-    for i in range(750):
-        x,y=rng.randrange(256),rng.randrange(256)
-        r=rng.uniform(.75,4)
-        if i<495:y=256-int(156*rng.random()**3)
-        d.ellipse((x-r,y-r,x+r,y+r),fill=rng.choice(('#b6bbb4','#7b5f4e','#acaba4','#637e75')))
-    out['dgleaf']=weather(steel,8,23,44)
-
-    for name,base,n in [('dgslate',(102,100,90),23),('dgwine',(155,40,54),24),
-                        ('dggate',(41,132,107),21),('dgwood',(56,102,79),13)]:
-        img=Image.new('RGB',(256,256))
-        d=ImageDraw.Draw(img)
-        for i in range(256):
-            f=i*n/256%1
-            delta=19*cos(tau*f) if name=='dgslate' else (-19 if f<.19 else 24 if f<.24 else 1)
-            d.line((i,0,i,255),fill=tuple(max(1,int(c+delta)) for c in base))
-        if name=='dgwood':
-            for y in [48,192]: d.line((0,y,255,y),fill='#3c5031',width=2)
-        out[name]=weather(img,5,8,13)
-    asphalt=Image.new('RGB',(512,512),'#aea599')
-    d=ImageDraw.Draw(asphalt)
-    for j in range(15):
-        x,y=rng.randrange(512),rng.randrange(512)
-        angle=rng.uniform(0,tau)
-        for i in range(rng.randint(4,19)):
-            u,v=x+9*cos(angle),y+9*sin(angle)
-            d.line((x,y,u,v),fill=rng.choice(('#7c766e','#979188','#847e73')),width=1)
-            angle+=rng.uniform(-.69,.69)
-            x,y=u,v
-    out['dglane']=weather(asphalt,12,8)
-    out['dgravel']=weather(Image.new('RGB',(128,128),'#aa9f93'),21,11)
-    out['dgchip']=weather(Image.new('RGB',(128,128),'#93887d'),13,9)
-    return out
-
-
-def _rect(loc,u,v,w,d):
-    return [loc(u+i*w/2,v+j*d/2) for i,j in ((-1,-1),(1,-1),(1,1),(-1,1),(-1,-1))]
-
-
-def _block(g,loc,u,v,w,d,lo,hi,mat,collision=False):
-    pts=_rect(loc,u,v,w,d)
-    g.solid(pts,lo,hi,mat)
-    if collision:
-        g.solids.append([list(p) for p in pts])
-        g.obstacles.append(Polygon(pts))
-
-
-def _local_bounds(p,loc):
-    x,y=loc()
-    dx,dy=loc(1,0)
-    c,s=dx-x,dy-y
-    corners=[((a-x)*c+(b-y)*s,(b-y)*c-(a-x)*s) for a,b in p.exterior.coords]
-    xs,ys=zip(*corners)
-    return min(xs),min(ys),max(xs),max(ys)
 
 
 def _open_bay(g,x):
@@ -282,68 +129,6 @@ def _cooperative(g,p):
     g.wall('dgbay2',LANE(-3.43,-.079),LANE(-.21,-.079),.072,2.75)
 
 
-def _cottage(g,p,key,loc):
-    x0,y0,x1,y1=_local_bounds(p,loc)
-    # Place the ridge along the eaves' perpendicular, above the mapped walls.
-    x=(x0+x1)/2
-    half=min((x1-x0)/2,6.5)
-    h=3.06+(key%4)*.112
-    rise=min(3.09,half*.659)
-    coat=('dgblock','dgwhite','dkeroded','dkpale')[key%4]
-    trim=('dkgreen','dggate','dkblue','dkwood')[key%4]
-    if key in (331638055,830408799):
-        trim='dggate'
-        coat='dgblock'
-    pts=list(p.exterior.coords)
-    for a,b in zip(pts,pts[1:]):
-        length=dist(a,b)
-        g.wall(coat,a,b,.41,h,length/3.1,1)
-        g.wall('dkbase',a,b,.0,.41,length/2.86,.17)
-        if length<4.5: continue
-        f=frame(*a,atan2(b[1]-a[1],b[0]-a[0]))
-        n=3 if length>10.1 else 2 if length>6 else 1
-        for j in range(n):
-            u=(j+1)*length/(n+1)
-            _block(g,f,u,-.07,1.18,.175,.89,2.514,'dkivory')
-            variant=(key+j)%12
-            left=.25*(variant%4)+.002
-            bottom=.25*(variant//4)+.002
-            window=[(*f(u+du,-.175,z),left+vx,bottom+vy)
-                    for du,z,vx,vy in [(-.497,.992,0,0),(.497,.992,.246,0),
-                                       (.497,2.407,.246,.246),(-.497,2.407,0,.246)]]
-            g.meshes['dkglass'].extend(((window[0],window[1],window[2]),(window[0],window[2],window[3])))
-            _block(g,f,u,-.19,.048,.047,.99,2.413,'dkivory')
-            _block(g,f,u,-.19,1.08,.05,1.902,1.955,'dkivory')
-            _block(g,f,u,-.14,1.289,.266,.848,.931,'dkstone')
-    g.lid(p,h,'dkraw')
-    # Both gable triangles, contrasting attic hatches and projecting fascia.
-    for v,side in [(y0,-1),(y1,1)]:
-        a=loc(x+side*half,v,h)
-        b=loc(x-side*half,v,h)
-        c=loc(x,v,h+rise)
-        g.meshes['dgwhite' if key!=331638055 else 'dgblock'].append(
-            ((*a,0,0),(*b,half*.68,0),(*c,half*.34,rise/3.05)))
-        _block(g,loc,x,v,.896,.166,h+.31,h+rise*.625,trim)
-        _block(g,loc,x,v+side*.093,.706,.071,h+.389,h+rise*.57,
-               'dggate' if key in (331638055,830408799) else 'dkteal')
-        _block(g,loc,x,v,half*2,.2,h-.17,h+.073,'dkstone')
-        for s in (-1,1):
-            beam(g,trim,loc(x+s*(half+.32),v+side*.368,h-.124),
-                 loc(x,v+side*.368,h+rise+.127),.092)
-    for s in (-1,1):
-        e=x+(half+.37)*s
-        ends=[loc(x,y0-.36,h+rise+.09),loc(e,y0-.36,h-.112),
-              loc(e,y1+.36,h-.112),loc(x,y1+.36,h+rise+.09)]
-        if s<0: ends=ends[::-1]
-        # Across the corrugations runs the length of the ridge.
-        g.quad('dgslate',ends[1],ends[2],ends[3],ends[0],(y1-y0)/3.58,1.51)
-        beam(g,'dkoxide',loc(e,y0-.388,h-.143),loc(e,y1+.388,h-.143),.068)
-    beam(g,'dkzinc',loc(x,y0-.463,h+rise+.152),loc(x,y1+.463,h+rise+.152),.108)
-    _block(g,loc,x-1.48,y0+.338*(y1-y0),.458,.54,h+rise-1.35,h+rise+.52,'dgblock')
-    _block(g,loc,x-1.48,y0+.338*(y1-y0),.571,.63,h+rise+.52,h+rise+.663,'dkmetal')
-    g.volumes.append((key,1,h+rise))
-
-
 def custom_garage(g,b,p):
     key=b['id']
     if key==331646295:
@@ -376,61 +161,6 @@ def custom_garage(g,b,p):
     else:
         return False
     return True
-
-
-def _fence(g,loc,x1,x2,y,mat,h=1.52):
-    """Fence with a narrow concrete plinth and fence posts at real intervals."""
-    width=x2-x1
-    if width<.15:
-        return
-    mid=(x1+x2)/2
-    _block(g,loc,mid,y,width,.136,0,.19,'dkfilth',True)
-    pitch=2.8 if mat=='dgblock' else 1.69
-    for a,b in [(x1,x2),(x2,x1)]:
-        edge=y+(.057 if a>b else -.057)
-        g.wall(mat,loc(a,edge),loc(b,edge),.164,h,width/pitch,h/2.43 if mat=='dgblock' else 1)
-    count=max(1,round(width/2.63))
-    for i in range(count+1):
-        _block(g,loc,x1+i*width/count,y,.132,.147,0,h+.061,'dkoxide' if mat!='dgblock' else 'dkraw')
-    beam(g,'dkoxide' if mat!='dgblock' else 'dkstone',loc(x1,y,h),loc(x2,y,h),.043)
-
-
-def _pole(g,loc,x,y,tilt=0,lamp=False):
-    _block(g,loc,x,y,.247,.25,0,1.27,'dkfilth',True)
-    beam(g,'dkstone',loc(x,y,.84),loc(x+tilt,y,7.88),.095)
-    beam(g,'dkmetal',loc(x+tilt,y-.498,7.48),loc(x+tilt,y+.498,7.48),.053)
-    for d in (-.42,.42):
-        _block(g,loc,x+tilt,y+d,.081,.08,7.49,7.652,'dkivory')
-    if lamp:
-        side=1 if y < -2 else -1
-        beam(g,'dkoxide',loc(x+tilt,y,6.492),loc(x+tilt,y+side*1.07,6.827),.035)
-        _block(g,loc,x+tilt,y+side*1.156,.264,.498,6.764,6.899,'dkzinc')
-        _block(g,loc,x+tilt,y+side*1.156,.234,.435,6.713,6.762,'dklamp')
-    return x+tilt,y
-
-
-def _wires(g,loc,a,b,sag=.58):
-    for d in (-.42,.42):
-        prev=loc(a[0],a[1]+d,7.612)
-        for i in range(1,7):
-            t=i/6
-            p=loc(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t+d,7.612-4*sag*t*(1-t))
-            beam(g,'dkmetal',prev,p,.009)
-            prev=p
-
-
-def _pit(g,loc,x,y,r,rng):
-    # Ragged asphalt lip, darker broken edge and exposed gravel. These are
-    # very thin decals at road level, deliberately absent from the walkmesh.
-    ring=[]
-    for i in range(13):
-        theta=tau*i/13
-        radius=r*rng.uniform(.62,1.24)
-        ring.append((radius*cos(theta),radius*.72*sin(theta)))
-    for scale,z,mat in ((1.0,.105,'dgchip'),(.925,.109,'dgravel')):
-        for a,b in zip(ring,ring[1:]+ring[:1]):
-            g.meshes[mat].append(tuple((*loc(x+u*scale,y+v*scale,z),.5+u*.45,.5+v*.45)
-                                       for u,v in ((0,0),a,b)))
 
 
 def _sixth_corner(g):

@@ -30,6 +30,31 @@ class WorldExport(unittest.TestCase):
                 name,
             )
 
+    def test_other_cities(self):
+        """Each city sees its own textures, and none of them changed the shared ones."""
+        for folder in sorted((DEFAULT_OUTPUT / "Cities").glob("*/world.json")):
+            slug = folder.parent.name
+            source = ROOT / "build" / slug / "world.js"
+            if not source.is_file():
+                continue
+            with self.subTest(city=slug):
+                original, _, textures = read_world(source)
+                meta = json.loads(folder.read_text(encoding="utf-8"))
+                for key, value in original.items():
+                    self.assertEqual(value, meta[key], key)
+                for name, uri in textures.items():
+                    if name in SETS:
+                        continue
+                    kind, payload = uri.split(",", 1)
+                    file = name + (".jpg" if "jpeg" in kind else ".png")
+                    own = folder.parent / "Textures" / file
+                    path = own if own.is_file() else DEFAULT_OUTPUT / "Textures" / file
+                    self.assertEqual(base64.b64decode(payload), path.read_bytes(), name)
+                for tile in meta["tiles"]:
+                    raw = (folder.parent / tile["file"]).read_bytes()
+                    self.assertEqual(raw[:4], b"DRN1")
+                    self.assertIn(b"dkgrass\0", raw, "a hole in the ground")
+
     def test_all_tiles(self):
         original, meshes, _ = read_world(ROOT / "build/world.js")
         street_furniture(original, meshes)

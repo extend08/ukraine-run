@@ -9,8 +9,7 @@ from random import Random
 from PIL import Image, ImageDraw
 from shapely import Polygon
 
-from .district import rect
-from .yard import beam, frame
+from src.kit import beam, frame, rect
 
 
 ANGLE = atan2(423.40 - 416.34, 1587.26 - 1562.13)

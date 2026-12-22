@@ -5,9 +5,9 @@ from random import Random
 from PIL import Image, ImageDraw
 from shapely import Polygon
 
-from .garages import _cottage, _block, _fence, _rect
-from .wear import font
-from .yard import beam, frame
+from src.kit import (beam, frame, block as _block, cottage as _cottage, local_rect as _rect,
+                     plank_fence as _fence)
+from src.wear import font
 
 
 A = .276

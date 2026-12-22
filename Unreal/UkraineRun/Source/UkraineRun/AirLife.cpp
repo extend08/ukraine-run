@@ -203,11 +203,10 @@ static void Fly(FBatch& Mesh, EBird Kind, double Span, double T, double Seed, FP
     Bird(Mesh, Kind, FFrame(At,V,Bank,Span*.5), T, Seed);
 }
 
-static void ShoreBirds(FBatch& Mesh, double T)
+static void ShoreBirds(FBatch& Mesh, double T, const FVector& Coast, const FVector& Along)
 {
     // Offset from the west bank toward open water. X runs along the shore.
-    const FVector Coast = DniproSpace::Location(2202.16,729.345);
-    const FVector Along(.9716,-.2366,0.), Offshore(.2366,.9716,0.);
+    const FVector Offshore(-Along.Y,Along.X,0.);
     for (int32 J = 0; J < 7; ++J)
     {
         const bool Low = J >= 3;
@@ -368,6 +367,9 @@ struct FDniproAirData
     double Time = 0., NextBirdTick = 0.;
     bool Seeded = false;
 
+    bool HasShore = false;
+    FVector Coast = FVector::ZeroVector, Along = FVector::ZeroVector;
+
     void ReadPlants(const FJsonObject& Source)
     {
         const TArray<TSharedPtr<FJsonValue>>* Trees = nullptr;
@@ -488,7 +490,23 @@ void UAirLife::SeedVerges(const FJsonObject& WorldData)
     if (!Data) Data = MakeShared<FDniproAirData>();
     Data->Plants.Reset();
     Data->ReadPlants(WorldData);
-    if (const auto Beach = DniproSpace::Read(TEXT("Models/beach.json"))) Data->ReadPlants(*Beach);
+    if (DniproSpace::Exists(TEXT("Models/beach.json")))
+        if (const auto Beach = DniproSpace::Read(TEXT("Models/beach.json"))) Data->ReadPlants(*Beach);
+    // Gulls and swallows over the water, along the line of the beach.
+    const TSharedPtr<FJsonObject>* City = nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Shore = nullptr;
+    Data->HasShore = WorldData.TryGetObjectField(TEXT("city"),City) &&
+        (*City)->TryGetArrayField(TEXT("beach"),Shore) && Shore->Num() == 2;
+    if (Data->HasShore)
+    {
+        const auto At = [&](int32 I)
+        {
+            const auto& P = (*Shore)[I]->AsArray();
+            return DniproSpace::Location(P[0]->AsNumber(),P[1]->AsNumber());
+        };
+        Data->Coast = (At(0)+At(1))*.5;
+        Data->Along = (At(1)-At(0)).GetSafeNormal2D();
+    }
     Data->LastScan = FVector(0.,0.,-1.e6);
     Data->Seeded = true;
 }
@@ -551,8 +569,8 @@ void UAirLife::TickComponent(float DeltaTime, ELevelTick TickType,
         RoofBirds(Data->Batch[Roofs], Here, Data->Time);
         Data->Batch[Roofs].Submit(Layers[Roofs]);
         Data->Batch[Shore].Reset();
-        if (FVector::DistSquared2D(Here,DniproSpace::Location(2202.16,729.345)) < 25600.*25600.)
-            ShoreBirds(Data->Batch[Shore], Data->Time);
+        if (Data->HasShore && FVector::DistSquared2D(Here,Data->Coast) < 25600.*25600.)
+            ShoreBirds(Data->Batch[Shore], Data->Time, Data->Coast, Data->Along);
         Data->Batch[Shore].Submit(Layers[Shore]);
         Data->Batch[Feeders].Reset();
         Data->Feeding(Here);

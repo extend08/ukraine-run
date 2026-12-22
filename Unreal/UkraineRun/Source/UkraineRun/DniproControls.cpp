@@ -96,8 +96,23 @@ void ADniproPawn::Operate(APlayerController* PC)
         }
         return;
     }
+    if (State.MapOpen && State.TownsOpen)
+    {
+        if (Tap(EKeys::M)||Tap(EKeys::Escape)||Tap(EKeys::C)) { State.TownsOpen=false; return; }
+        const int32 N=State.Towns.Num();
+        const int32 Step=int(Tap(EKeys::Down)||Tap(EKeys::MouseScrollDown))-int(Tap(EKeys::Up)||Tap(EKeys::MouseScrollUp));
+        State.TownPick=(N+State.TownPick+Step)%N;
+        if (Tap(EKeys::Enter)) MoveTo(State.Towns[State.TownPick].Slug);
+        return;
+    }
     if (State.MapOpen)
     {
+        if (Tap(EKeys::C) && State.Towns.Num()>1)
+        {
+            State.TownsOpen=true;
+            State.TownPick=FMath::Max(0,State.Towns.IndexOfByPredicate([](const FDniproTownName& T){ return T.Slug==DniproSpace::Town(); }));
+            return;
+        }
         if (Tap(EKeys::M)||Tap(EKeys::Escape)) { State.MapOpen=false; return; }
         int32 N=State.Pins.Num();
         const int32 Delta=int(Tap(EKeys::Down)||Tap(EKeys::MouseScrollDown))-
@@ -153,8 +168,8 @@ void ADniproPawn::Operate(APlayerController* PC)
     if (Tap(EKeys::H)) State.Hidden=!State.Hidden;
     if (Tap(EKeys::R)) { ResetRide(); return; }
     const FKey Shortcuts[]={EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven};
-    constexpr int32 Places[]={37,17,34,35,43,44,45};
-    for (int32 I=0;I<7;++I) if (Tap(Shortcuts[I])) { Travel(Places[I]-1); return; }
+    for (int32 I=0;I<7;++I)
+        if (Tap(Shortcuts[I]) && State.Town.Shortcuts.IsValidIndex(I)) { Travel(State.Town.Shortcuts[I]); return; }
     if (Tap(EKeys::G))
     {
         if (State.TourIndex>=0)
@@ -163,7 +178,8 @@ void ADniproPawn::Operate(APlayerController* PC)
             Target(FVector2D::ZeroVector,TEXT(""));
             Notify(TEXT("Коло вимкнено"));
         }
-        else Travel(18,true);
+        else if (State.Town.Tour.IsEmpty()) Notify(TEXT("Кола в цьому місті ще немає"));
+        else Travel(State.Town.TourPlace,true);
         return;
     }
     if (Tap(EKeys::J))
@@ -175,14 +191,16 @@ void ADniproPawn::Operate(APlayerController* PC)
             Target(FVector2D::ZeroVector,TEXT(""));
             Notify(TEXT("Доставку скасовано"));
         }
+        else if (State.Town.Stops.IsEmpty()) Notify(TEXT("Доставки в цьому місті ще немає"));
         else if (!Sim.ride) Notify(TEXT("Сядь на скутер або в авто"));
         else
         {
             State.TourIndex=-1;
             State.JobIndex=0;
-            State.Seconds=75;
-            Target(State.Pins[0].At,State.Pins[0].Name);
-            Notify(TEXT("Забери замовлення біля «Соняха»"));
+            State.Seconds=float(State.Town.StopSeconds[0]);
+            const auto& First=State.Pins[State.Town.Stops[0]];
+            Target(First.At,First.Name);
+            Notify(State.Town.StopHint);
         }
     }
     if (Tap(EKeys::F)) ChangeSeat(false);
@@ -208,30 +226,16 @@ void ADniproPawn::UpdateTask(double Dt)
     const FVector2D Here(S.Sim.x,S.Sim.y);
     if (S.TourIndex>=0)
     {
-        auto Point=Dnipro::Tour[S.TourIndex];
-        if (FVector2D::Distance(Here,FVector2D(Point.x,Point.y))<Point.radius)
+        const auto& Tour=S.Town.Tour;
+        if (FVector2D::Distance(Here,Tour[S.TourIndex].At)<Tour[S.TourIndex].Radius && ++S.TourIndex==Tour.Num())
         {
-            if (++S.TourIndex==int32(Dnipro::Tour.size()))
-            {
-                S.TourIndex=-1;
-                Target(FVector2D::ZeroVector,TEXT(""));
-                Notify(TEXT("Коло завершено • Знову на БАМі"),4);
-                return;
-            }
-            Point=Dnipro::Tour[S.TourIndex];
+            S.TourIndex=-1;
+            Target(FVector2D::ZeroVector,TEXT(""));
+            Notify(S.Town.TourDone,4);
+            return;
         }
-        if (!S.HasTarget || S.Target!=FVector2D(Point.x,Point.y))
-        {
-            const TCHAR* Turns[]={
-                TEXT("Ліворуч на Дунайську"),TEXT("Праворуч до гаражів"),TEXT("Уздовж гаражів"),
-                TEXT("Майстерня праворуч"),TEXT("Невською до школи"),TEXT("Другий провулок"),
-                TEXT("Школа №19 ліворуч"),TEXT("Задній корпус"),TEXT("Ліворуч на Подільську"),
-                TEXT("Ліворуч на Волзьку"),TEXT("Фасад школи №19"),TEXT("Храм святої Ольги"),
-                TEXT("До 14-поверхівки"),TEXT("Ліворуч за колією"),TEXT("Повз ринок"),
-                TEXT("Праворуч до АТБ"),TEXT("Фініш біля АТБ")
-            };
-            Target(FVector2D(Point.x,Point.y),Turns[S.TourIndex]);
-        }
+        const auto& Point=Tour[S.TourIndex];
+        if (!S.HasTarget || S.Target!=Point.At) Target(Point.At,Point.Hint);
     }
     if (S.JobIndex>=0)
     {
@@ -243,9 +247,9 @@ void ADniproPawn::UpdateTask(double Dt)
             Target(FVector2D::ZeroVector,TEXT(""));
             Notify(TEXT("Час вийшов. J — спробувати ще"));
         }
-        else if (S.Sim.ride && FVector2D::Distance(S.Target,Here)<S.Pins[S.JobIndex].Radius)
+        else if (S.Sim.ride && FVector2D::Distance(S.Target,Here)<S.Pins[S.Town.Stops[S.JobIndex]].Radius)
         {
-            if (++S.JobIndex==4)
+            if (++S.JobIndex==S.Town.Stops.Num())
             {
                 S.Cash+=500;
                 S.JobIndex=-1;
@@ -255,10 +259,11 @@ void ADniproPawn::UpdateTask(double Dt)
             }
             else
             {
-                const auto& Next=S.Pins[S.JobIndex];
+                const auto& Next=S.Pins[S.Town.Stops[S.JobIndex]];
+                const double Extra=S.Town.StopSeconds[S.JobIndex];
                 Target(Next.At,Next.Name);
-                S.Seconds+=42;
-                Notify(TEXT("Наступна точка • +42 с"));
+                S.Seconds+=float(Extra);
+                Notify(FString::Printf(TEXT("Наступна точка • +%d с"),FMath::RoundToInt(Extra)));
             }
         }
     }
@@ -288,6 +293,7 @@ void ADniproPawn::Tick(float DeltaSeconds)
     if (FilmTick>=0) { FilmFrame(); return; }
     if (TestTick>=0) ValidateControls(PC);
     if (FightTick>=0) ValidateFight(PC);
+    if (TownTick>=0) ValidateTowns(PC);
     Operate(PC);
     if (State.Settings||State.MapOpen||State.RadioInfo) return;
     const double Dt=FMath::Min(.12,double(DeltaSeconds));
@@ -338,7 +344,7 @@ void ADniproPawn::ShotFrame()
         // name site N: look at the drinkers by the N-th nearest container site
         // without a fire, from 3.6 m, to judge the people up close.
         const auto& Sites=City->DumpSites();
-        const FVector2D Start(DniproSpace::Location(1846.5,316.));
+        const FVector2D Start(DniproSpace::Location(Homes[0].Position.X,Homes[0].Position.Y));
         TArray<int32> Order;
         for (int32 I=0;I<Sites.Num();++I) if (!Sites[I].Fire) Order.Add(I);
         Order.Sort([&](int32 A,int32 B){ return FVector2D::DistSquared(Sites[A].At,Start)<FVector2D::DistSquared(Sites[B].At,Start); });
@@ -514,7 +520,7 @@ void ADniproPawn::ShotFrame()
         if (ShotFrames==0)
         {
             State.Hidden=true;
-            State.Sim.reset(1846.5,316.,0.);
+            State.Sim.reset(Homes[0].Position.X,Homes[0].Position.Y,0.);
             Sync(true,0);
             const FVector2D Here(State.Sim.x,State.Sim.y);
             TArray<int32> Order;
@@ -584,9 +590,17 @@ void ADniproPawn::ShotFrame()
 void ADniproPawn::SurveyFrame()
 {
     if (FScreenshotRequest::IsScreenshotRequested()) return;
-    constexpr int32 Views[]={0,37,17,41,35,34,43,44,45,20,19,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-11,-12,-13,-14,
-                             46,47,48,50,51,52};
-    if (Survey>=UE_ARRAY_COUNT(Views))
+    // The first city has its own list. Elsewhere: the start, the first places,
+    // the map, the pause screen, a car, the ride and the container sites.
+    static const TArray<int32> Views=[&]() -> TArray<int32> {
+        if (DniproSpace::Town().IsEmpty())
+            return {0,37,17,41,35,34,43,44,45,20,19,-1,-2,-3,-4,-5,-6,-7,-8,-9,-10,-11,-12,-13,-14,46,47,48,50,51,52};
+        TArray<int32> List={0};
+        for (int32 I=1;I<=FMath::Min(12,State.Pins.Num());++I) List.Add(I);
+        List.Append({-1,-3,-8,-13,-14});
+        return List;
+    }();
+    if (Survey>=Views.Num())
     {
         UE_LOG(LogTemp,Display,TEXT("DNIPRO_SURVEY_OK"));
         FPlatformMisc::RequestExit(false);
@@ -617,7 +631,7 @@ void ADniproPawn::SurveyFrame()
             // fire, seen from 13 m along the block.
             Daylight(false);
             const auto& Sites=City->DumpSites();
-            const FVector Start=DniproSpace::Location(1846.5,316.);
+            const FVector Start=DniproSpace::Location(Homes[0].Position.X,Homes[0].Position.Y);
             int32 Best=INDEX_NONE;
             for (int32 I=0;I<Sites.Num();++I)
                 if (Sites[I].Fire==(Pin==-13) && (Best==INDEX_NONE ||

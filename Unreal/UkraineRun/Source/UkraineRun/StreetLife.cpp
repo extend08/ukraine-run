@@ -398,6 +398,10 @@ bool ADniproPawn::PreparePeople()
             Put(TEXT("toe"),Ball,B,B.GetLocation().Z/3.);
         }
     };
+    // Left from the previous city when the level was opened again.
+    StreetLife::Terrain=nullptr;
+    StreetLife::Crowd=nullptr;
+    StreetLife::HeroEye=FVector::ZeroVector;
     HeroClass=LoadClass<AActor>(nullptr,TEXT("/Game/MetaHumans/Sashko/BP_Sashko.BP_Sashko_C"),nullptr,LOAD_Quiet|LOAD_NoWarn);
     {
         auto Clip=[](const TCHAR* Path)->UAnimSequenceBase*
@@ -739,12 +743,13 @@ void ADniproPawn::UpdateLife(double Dt,bool Jump)
             }
         }
         // Two strips along the dry sand between the water and the sunshades.
-        if (Here.X>2060 && FMath::Abs(Here.Y-731.)<137.)
+        if (State.Town.Beach.Num()==2)
         {
-            const FVector2D Bank(-.2366,.9716);
-            for (int32 I=0;I<5;++I)
+            const FVector2D South=State.Town.Beach[0],Middle=(South+State.Town.Beach[1])*.5;
+            const FVector2D Bank=(State.Town.Beach[1]-South).GetSafeNormal();
+            if (FMath::Abs(Here.X-Middle.X)<142. && FMath::Abs(Here.Y-Middle.Y)<137.) for (int32 I=0;I<5;++I)
             {
-                const auto A=FVector2D(2209.69,698.42)+Bank*(1.5+I*12.)-FVector2D(Bank.Y,-Bank.X)*(I%2?1.95:7.15);
+                const auto A=South+Bank*(1.5+I*12.)-FVector2D(Bank.Y,-Bank.X)*(I%2?1.95:7.15);
                 TryPath(A,A+Bank*10.);
             }
         }
@@ -897,7 +902,7 @@ void ADniproPawn::Sit(double Dt)
         if (!Places.IsValidIndex(K)) { if (N.Active) StreetLife::Show(N,false); continue; }
         const FVector& B=City->Benches[Places[K].Key];
         const double A=B.Z,Along=Places[K].Value;
-        // Facing away from the backrest (src/yard.py: backrest on local +v).
+        // Facing away from the backrest (src/kit.py: backrest on local +v).
         const FVector2D U(std::cos(A),std::sin(A)),V(-std::sin(A),std::cos(A));
         const FVector2D Face=-V,Left(-Face.Y,Face.X);
         const double Heading=std::atan2(Face.X,Face.Y);

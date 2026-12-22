@@ -13,8 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 from shapely import LineString, Point, Polygon, STRtree, orient_polygons
 
+from src.kit import beam
 from .school import Facade
-from .yard import beam
 
 KHIMIK, SCHOOL14, DMSH = 34208087, 232124351, 44003852
 
@@ -389,7 +389,7 @@ def school14(g, b, p):
 
 def _fence(g, rng):
     """Cast concrete panels with arched openings round the school plot."""
-    from .district import ROADS
+    from src.district import ROADS
     plot = Polygon(SB).union(Polygon(LINK)).union(Polygon(WORK)).union(Polygon(GYM)).buffer(9, join_style=2)
     roads = [LineString(r['pts']).buffer(r['width'] / 2 + 1.5) for r in ROADS if len(r['pts']) > 1]
     index = STRtree(roads)

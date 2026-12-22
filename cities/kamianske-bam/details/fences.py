@@ -2,8 +2,7 @@
 from math import atan2,dist,cos,sin,pi
 from random import Random
 from shapely import LineString, Polygon
-from .district import rect
-from .yard import frame,beam,bench
+from src.kit import beam, bench, frame, rect
 
 # Surveyed perimeter of kindergarten 29 (OSM 379083616), with a wicket on the
 # south return and a double gate on the actual northern service drive.
@@ -151,8 +150,8 @@ def kid_yard(g,rng):
             if prev:beam(g,mat,prev,p,.105)
             prev=p
     # Steel escape stair along the east end, to a door on the upper floor.
-    from .district import BUILDINGS
-    from .frontage import Elevation
+    from src.district import BUILDINGS
+    from src.frontage import Elevation
     house=next(b for b in BUILDINGS if b['id']==324330163)
     pts=list(Polygon(house['pts']).simplify(.12).exterior.coords)
     a0,b0=max(zip(pts,pts[1:]),key=lambda ab:(ab[0][0]+ab[1][0]))

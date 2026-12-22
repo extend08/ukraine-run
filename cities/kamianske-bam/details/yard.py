@@ -2,7 +2,7 @@
 import math as m
 from random import Random
 from shapely import Polygon, LineString
-from .district import rect
+from src.kit import beam, bench, frame, rect, refuse
 
 # OSM way 379076145, local metres. The surface, bare steel frames and retaining
 # wall are based on the 2023 photos published by Nash Reporter.
@@ -11,30 +11,6 @@ FIELD=[(2024.25,571.57),(2010.25,624.67),(2007.03,630.98),(2001.63,635.58),
        (1974.67,621.9),(1975.22,614.85),(1989.23,561.74),(1992.45,555.44),
        (1997.84,550.85),(2004.59,548.65),(2011.66,549.2),(2017.99,552.4),
        (2022.6,557.78),(2024.8,564.51),(2024.25,571.57)]
-
-def frame(x,y,a):
-    co,si=m.cos(a),m.sin(a)
-    def local(u=0,v=0,z=None):
-        xy=x+u*co-v*si,y+u*si+v*co
-        return xy if z is None else (*xy,z)
-    return local
-
-def beam(g,mat,a,b,r=.05):
-    """Closed square section in an arbitrary direction, suitable for box tubing."""
-    x,y,z=(b[i]-a[i] for i in range(3))
-    length=m.hypot(x,y,z)
-    if length<.001:return
-    s=m.hypot(x,y)
-    u=(-y/s,x/s,0) if s>.0001 else (1,0,0)
-    v=(-z*u[1]/length,z*u[0]/length,(x*u[1]-y*u[0])/length)
-    rings=[]
-    for p in (a,b):
-        rings.append([tuple(p[i]+r*(j*u[i]+k*v[i]) for i in range(3))
-                   for j,k in [(1,1),(-1,1),(-1,-1),(1,-1)]])
-    for j in range(4):
-        k=(j+1)%4
-        g.quad(mat,rings[0][j],rings[0][k],rings[1][k],rings[1][j],.22,max(1,length/2))
-    g.quad(mat,*rings[0][::-1]);g.quad(mat,*rings[1])
 
 def field(g):
     loc=frame(1999.75,593.50,.258)
@@ -106,66 +82,6 @@ def field(g):
                 beam(g,'dkmetal',loc(-18.38-.36*i,v+d,.18*i),loc(-18.38-.36*i,v+d,.89+.23*i),.044)
     for u,v in [(-22,5),(-22,-3),(-13,36),(14,33),(13,-34),(22,6),(23,-16),(-16,-36)]:
         g.trees.append((*loc(u,v),rng.uniform(5.4,8.9),rng.choice([0,1,4,5])))
-
-def bag(g,x,y,z,r,rng):
-    mat=rng.choice(['dkmetal','dkbase','dkdark','dkblue'])
-    rings=[]
-    for level,rr in [(0,.77),(.34,1),(.75,.82),(1,.15),(1.15,.35)]:
-        rings.append([(x+rr*r*m.cos(i*m.pi/4),y+rr*r*m.sin(i*m.pi/4),z+level*r*1.86+rng.random()*.034)
-                      for i in range(8)])
-    for r1,r2 in zip(rings,rings[1:]):
-        for i in range(8):g.quad(mat,r1[i-1],r1[i],r2[i],r2[i-1])
-    for i in range(8):
-        g.meshes[mat].append(((*rings[-1][i-1],0,0),(*rings[-1][i],.95,0),(x,y,z+2*r,.5,1)))
-
-def refuse(g,x,y,a,count,rng):
-    l=frame(x,y,a)
-    w=1.75*count+.85
-    g.solid(rect(x,y,w,2.58,a),0,.108,'dkfilth')
-    for j in range(count):
-        cx=1.75*(j-(count-1)/2)
-        paint=['dkpatina','dkfaded','dkrust'][j%3]
-        base=rect(*l(cx,0),1.12,.89,a)
-        lip=rect(*l(cx,0),1.49,1.13,a)
-        g.solids.append(base)
-        for k in range(4):
-            g.quad(paint,(*base[k],.22),(*base[k+1],.22),(*lip[k+1],1.19),(*lip[k],1.19))
-            beam(g,'dkoxide',(*lip[k],1.195),(*lip[k+1],1.195),.043)
-            g.solid(rect(*base[k],.12,.16,a),.11,.27,'dkdark')
-        g.quad('dkrubble',*((*p,1.07)for p in lip[:4]))
-        for k in range(5):
-            bag(g,*l(cx+rng.uniform(-.42,.42),rng.uniform(-.29,.29)),.96,rng.uniform(.16,.30),rng)
-        if j==1:
-            g.quad('dkpatina',l(cx-.76,.5,1.19),l(cx+.76,.5,1.19),l(cx+.76,.92,2.05),l(cx-.76,.92,2.05))
-        for k in range(3):bag(g,*l(cx+rng.uniform(-.70,.77),-.9-rng.uniform(-.06,.16)),.115,rng.uniform(.14,.275),rng)
-    # A broken pallet and a flattened carton.
-    for i in range(7):
-        g.solid(rect(*l(-w/2+.17,.72+.037*i),.65,.06,a),.12+i*.141,.223+i*.141,'dkflaked')
-    g.solid(rect(*l(w/2-.42,-.84),.55,.58,a-.23),.12,.31,'dkbox')
-    for i in range(18):
-        px,py=l(rng.uniform(-w*.55,w*.55),rng.uniform(-1.84,-.65))
-        g.solid(rect(px,py,rng.uniform(.05,.19),rng.uniform(.06,.22),rng.random()*m.pi),.063,.13,
-                rng.choice(['dkivory','dkcream','dkred','dkbox','dkblue']))
-
-def bench(g,x,y,a):
-    # The game seats passers-by here: centre, heading of the slats, the
-    # backrest on local +v (they face -v).
-    if hasattr(g,'benches'):
-        g.benches.append([round(x,2),round(y,2),round(a,3)])
-    l=frame(x,y,a)
-    for s in (-1,1):
-        for t in (-1,1):
-            beam(g,'dkpatina',l(.91*s,.2*t,.03),l(.91*s,.21*t,.442),.048)
-        beam(g,'dkpatina',l(.91*s,-.22,.414),l(.91*s,.22,.414),.041)
-        beam(g,'dkoxide',l(.91*s,.215,.415),l(.91*s,.32,1.025),.027)
-    for i in range(4):
-        g.solid(rect(*l(0,-.211+.137*i),2.57,.118,a),.437,.489,'dkflaked')
-    for j in range(3):
-        g.solid(rect(*l(0,.245+.026*j),2.57,.057,a),.577+.14*j,.698+.14*j,'dkflaked')
-    cx,cy=l(1.67,-.02)
-    g.solid(rect(cx,cy,.43,.43,a),0,.662,'dkpatina','dkdark')
-    g.solid(rect(cx,cy,.445,.445,a),.66,.71,'dkoxide','dkdark')
-    g.solid(rect(cx-.06,cy,.19,.16,a-.36),.65,.75,'dkcream')
 
 def details(g):
     rng=Random(45)

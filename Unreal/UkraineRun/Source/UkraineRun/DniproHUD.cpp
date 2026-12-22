@@ -164,27 +164,28 @@ class FDriveDisplay
     {
         const FVector2D Me = Map.Project(FVector2D(S.Sim.x, S.Sim.y));
         const FVector2D Focus = Map.Project(S.Pins[Selected].At);
-        Label(TEXT("СОЦМІСТО"), Map.X+160, Map.Y+25, 20, Fog, .5);
-        Label(TEXT("БАМ"), Map.X+Map.Size-125, Map.Y+366, 22, Fog, .5);
+        for (const auto& Area : S.Town.Areas)
+        {
+            const FVector2D At = Map.Project(Area.Label);
+            Label(Area.Name, FMath::Clamp(At.X, Map.X+80., Map.X+Map.Size-80.), FMath::Clamp(At.Y, Map.Y+25., Map.Y+Map.Size-80.), 21, Fog, .5);
+        }
         // Only label separated landmarks. The selected pin always wins,
         // even among close viewpoints in the same courtyard.
-        const int32 Featured[] = {2, 3, 4, 6, 9, 10, 11, 12, 13, 15, 19, 22, 24, 31, 34, 40};
         TArray<FVector2D> Claimed;
         Claimed.Add(Me);
         Claimed.Add(Focus);
         const double OffY = Focus.Y < Map.Y+49. ? 32 : -32;
         Claimed.Add(Focus + FVector2D(0., OffY));
-        for (int32 Id : Featured)
+        for (int32 Id : S.Town.Labels)
         {
-            if (!S.Pins.IsValidIndex(Id-1)) continue;
-            const FVector2D Pos = Map.Project(S.Pins[Id-1].At);
+            const FVector2D Pos = Map.Project(S.Pins[Id].At);
             bool Free = true;
             for (const FVector2D& Other : Claimed)
                 if ((Pos-Other).SizeSquared() < 39.*39.) { Free = false; break; }
             if (!Free) continue;
             Claimed.Add(Pos);
             Box(Pos.X-14, Pos.Y-11, 28, 22, Sheet);
-            Label(FString::Printf(TEXT("%02d"), Id), Pos.X, Pos.Y-8, 16, Paper, .5);
+            Label(FString::Printf(TEXT("%02d"), Id+1), Pos.X, Pos.Y-8, 16, Paper, .5);
         }
         Arrow(Me.X, Me.Y, S.Sim.yaw, 12, Cyan);
         Stroke(Focus.X, Focus.Y, Focus.X, Focus.Y+OffY, Amber, 2.);
@@ -199,6 +200,26 @@ class FDriveDisplay
         Arrow(Map.X+Map.Size-29, Map.Y+52, 0, 9, Paper);
     }
 
+    // The list of installed cities, in place of the places on the map screen.
+    void Cities(double X, double Y) const
+    {
+        const int32 Count = S.Towns.Num(), Visible = FMath::Min(11, Count);
+        const int32 Start = FMath::Clamp(S.TownPick-Visible/2, 0, Count-Visible);
+        Label(FString::Printf(TEXT("%02d / %02d"), S.TownPick+1, Count), X+410, Y+65, 19, Fog, 1);
+        for (int32 Row = 0; Row < Visible; ++Row)
+        {
+            const int32 Index = Start+Row;
+            const double Top = Y+112+39*Row;
+            const bool Active = Index == S.TownPick;
+            if (Active) Box(X+18, Top, 390, 37, Amber);
+            Label(S.Towns[Index].Title, X+31, Top+7, 21, Active ? Sheet : Paper, 0, 362);
+        }
+        Label(TEXT("Enter    Поїхати в місто"), X+26, Y+590, 20, Amber);
+        Label(TEXT("C    Назад до карти"), X+26, Y+619, 20, Paper);
+        Label(TEXT("Кожне місто — тека в cities/ від людей, які там живуть."), X+470, Y+112, 21, Paper, 0, 640);
+        Label(TEXT("Своє додає команда Add-City.cmd, покроково: cities/README.md"), X+470, Y+148, 18, Fog, 0, 640);
+    }
+
     void Overview() const
     {
         const double X = (W-1144)*.5, Y = (H-704)*.5;
@@ -206,7 +227,8 @@ class FDriveDisplay
         Box(X, Y, 1144, 704, Sheet);
         Box(X, Y, 440, 3, Amber);
         Label(TEXT("UKRAINE RUN    /    НАВІГАЦІЯ"), X+26, Y+23, 16, Amber);
-        Label(TEXT("Карта району"), X+25, Y+53, 38, Paper);
+        Label(S.TownsOpen ? TEXT("Міста") : TEXT("Карта району"), X+25, Y+53, 38, Paper);
+        if (S.TownsOpen) { Cities(X, Y); return; }
         const int32 Count = S.Pins.Num();
         if (!Count) return;
         const int32 Selected = FMath::Clamp(S.Selected, 0, Count-1);
@@ -233,8 +255,11 @@ class FDriveDisplay
             Label(TEXT("Пробіл    Обрати ціль"), X+26, Y+619, 20, Paper);
         }
         Label(TEXT("M    Закрити карту"), X+26, Y+658, 18, Fog);
-        // The whole rectangle, -560..2240 east and 0..2800 north, with a margin.
-        const FViewportMap Map(X+440, Y, 704, 840, 1400, 3010, 0);
+        if (S.Towns.Num() > 1) Label(TEXT("C    Інше місто"), X+408, Y+658, 18, Mint, 1);
+        // The whole map with a margin.
+        const auto& T = S.Town;
+        const FViewportMap Map(X+440, Y, 704, (T.MinX+T.MaxX)*.5, (T.MinY+T.MaxY)*.5,
+                               FMath::Max(T.MaxX-T.MinX, T.MaxY-T.MinY)*1.075, 0);
         Roads(Map, true);
         Details(Map, Selected);
     }
@@ -283,7 +308,7 @@ class FDriveDisplay
         Box(0,0,W,H,Scrim);
         Box(X,Y,800,566,Sheet);
         Box(X,Y,800,3,Amber);
-        Label(TEXT("БАМ  /  ВУЛИЧНЕ РАДІО"),X+28,Y+22,19,Amber);
+        Label(S.Town.Name.ToUpper()+TEXT("  /  ВУЛИЧНЕ РАДІО"),X+28,Y+22,19,Amber);
         Label(S.RadioPlaying?S.TrackName:TEXT("Ефір вимкнено"),X+28,Y+57,30,Paper,0,632);
         Label(FString::Printf(TEXT("%d%%"),S.RadioLevel),X+770,Y+54,32,Mint,1);
         const TCHAR* Tracks[]={TEXT("Scott Altham ft FORENSIC - Be Cool"),TEXT("Kwame ft FORENSIC - We Do It Live (Djiz Rmx)"),
@@ -320,25 +345,29 @@ class FDriveDisplay
         for (int32 I = 0; I < 2; ++I) Stroke(49+11*I, 71, 62+11*I, 44, Amber, 6.);
         Label(TEXT("UKRAINE"), 86, 39, 34, Paper, 0, 118);
         Label(TEXT("RUN"), 210, 39, 34, Amber, 0, 61);
-        Label(S.Studio ? TEXT("ЗНІМАЛЬНИЙ МАЙДАНЧИК") : Sim.x > 1170 && Sim.y < 1250 ? TEXT("ДНІПРОДЗЕРЖИНСЬК    /    БАМ") :
-              TEXT("ДНІПРОДЗЕРЖИНСЬК    /    СОЦМІСТО"), 49, 78, 15, Fog, 0, 205);
+        const auto* Area = S.Town.Areas.FindByPredicate([&](const FDniproArea& A)
+        {
+            return Sim.x > A.Box.Min.X && Sim.y > A.Box.Min.Y && Sim.x < A.Box.Max.X && Sim.y < A.Box.Max.Y;
+        });
+        Label(S.Studio ? FString(TEXT("ЗНІМАЛЬНИЙ МАЙДАНЧИК")) : Area ? S.Town.Caption+TEXT("    /    ")+Area->Name.ToUpper() : S.Town.Caption,
+              49, 78, 15, Fog, 0, 205);
         if (S.RadioPlaying)
         {
             Box(32,115,315,57,Ink);
             Box(32,115,3,57,Amber);
-            Label(TEXT("БАМ FM"),47,121,16,Amber);
+            Label(S.Town.Radio,47,121,16,Amber,0,96);
             Label(TEXT("L    Вимк.     N    Далі     I    Радіо"),332,121,14,Fog,1,194);
             Label(S.TrackName,47,144,18,Paper,0,283);
         }
         else
         {
             Box(32,115,252,32,Ink);
-            Label(TEXT("L    БАМ FM       I    Радіо"),47,122,16,Fog);
+            Label(TEXT("L    ")+S.Town.Radio+TEXT("       I    Радіо"),47,122,16,Fog,0,225);
         }
         Box(X, 32, 354, 127, Ink);
         Box(X, 32, 354, 3, Amber);
-        const FString Status = S.Studio ? FString::Printf(TEXT("ДЕКОРАЦІЇ    %02d / 08"),S.Collapsed) : Tour ? FString::Printf(TEXT("КОЛО    %02d / 17"), S.TourIndex+1) :
-            Job ? FString::Printf(TEXT("ДОСТАВКА    %d / 4"), S.JobIndex+1) :
+        const FString Status = S.Studio ? FString::Printf(TEXT("ДЕКОРАЦІЇ    %02d / 08"),S.Collapsed) : Tour ? FString::Printf(TEXT("КОЛО    %02d / %02d"), S.TourIndex+1, S.Town.Tour.Num()) :
+            Job ? FString::Printf(TEXT("ДОСТАВКА    %d / %d"), S.JobIndex+1, S.Town.Stops.Num()) :
             FString(Sim.ride ? TEXT("ВІЛЬНА ЇЗДА") : TEXT("ПІШКИ"));
         Label(Status, X+18, 50, 17, Amber, 0, 210);
         Label(FString::Printf(TEXT("%d ₴"), S.Cash), X+334, 50, 17, Mint, 1, 100);
@@ -454,14 +483,14 @@ class FDriveDisplay
         Key(0, 566, TEXT("P"), TEXT("Керування"), 141);
         if (!S.Studio)
         {
-            Key(1, 0, TEXT("G"), TEXT("Коло"), 84);
+            if (!S.Town.Tour.IsEmpty()) Key(1, 0, TEXT("G"), TEXT("Коло"), 84);
             Key(1, 84, TEXT("J"), TEXT("Доставка"), 115);
         }
         else Key(1, 0, TEXT("X"), TEXT("За спину"), 185);
         Key(1, 199, TEXT("1–7"), TEXT("Місця"), 107, 36);
         Key(1, 306, TEXT("C"), TEXT("Камера"), 99);
         Key(1, 405, TEXT("T"), TEXT("Сонце"), 89);
-        Key(1, 494, TEXT("B"), S.Studio?TEXT("У місто"):TEXT("Зйомки"), 106);
+        if (S.Town.FilmSet) Key(1, 494, TEXT("B"), S.Studio?TEXT("У місто"):TEXT("Зйомки"), 106);
         Key(1, 600, TEXT("H"), TEXT("Сховати"), 107);
     }
 

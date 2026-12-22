@@ -8,10 +8,14 @@ Build Ukraine Run for Unreal Engine 5.7, create missing assets and start the gam
 .\Run-Unreal.ps1 -EngineRoot 'D:\Epic Games\UE_5.7' -BuildOnly
 .EXAMPLE
 .\Run-Unreal.ps1 -Editor
+.EXAMPLE
+.\Run-Unreal.ps1 -City poltava-center
+Start in a city made by Add-City.cmd.
 #>
 [CmdletBinding()]
 param(
     [string] $EngineRoot,
+    [ValidatePattern('^[a-z0-9-]*$')] [string] $City,
     [switch] $CheckOnly,
     [switch] $BuildOnly,
     [switch] $Editor
@@ -124,6 +128,14 @@ try {
                         (Join-Path $PSScriptRoot 'Content\DniproData\Models\Arcade\dummy.dmesh'))) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing project file: $file. In a fresh checkout run Setup.cmd in the repository root first." }
     }
+    # The first city lies in DniproData itself, the others in Cities.
+    if ($City -eq 'kamianske-bam') { $City = '' ; $argsCity = ' -City=kamianske-bam' }
+    elseif ($City) { $argsCity = " -City=$City" }
+    else { $argsCity = '' }
+    $cityData = Join-Path $PSScriptRoot "Content\DniproData\Cities\$City"
+    if ($City -and -not (Test-Path -LiteralPath (Join-Path $cityData 'fleet.json') -PathType Leaf)) {
+        throw "The city $City is not built yet. Run Add-City.cmd $City in the repository root first."
+    }
     if ($needsSetup) {
         if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Missing asset script: $setup" }
         if ($missing.Count -gt 0) { Write-Host ('First launch will prepare: ' + ($missing -join ', ')) }
@@ -153,9 +165,19 @@ try {
         }
         Remove-Item -LiteralPath $pending
     }
+    if ($City -and -not (Test-Path -LiteralPath (Join-Path $cityData 'lumen.json') -PathType Leaf)) {
+        Write-Host "Preparing the light of $City. This takes a few minutes, once after each change of the city."
+        $light = (Join-Path $PSScriptRoot 'Tools\lumen_proxies.py').Replace('\','/')
+        $argsLight = '"{0}" /Engine/Maps/Entry -run=pythonscript -script="{1}"{2} -unattended -nosplash -nop4' -f $project, $light, $argsCity
+        $job = Start-Process -FilePath $commandlet -ArgumentList $argsLight -WorkingDirectory $PSScriptRoot `
+            -WindowStyle Hidden -Wait -PassThru
+        if ($job.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $cityData 'lumen.json') -PathType Leaf)) {
+            throw "Preparing the light failed with exit code $($job.ExitCode). See $PSScriptRoot\Saved\Logs\UkraineRun.log"
+        }
+    }
     if ($BuildOnly) { Write-Host 'Build and map preparation complete.'; exit 0 }
 
-    $argsPlay = '"{0}" /Game/Dnipro/BAM' -f $project
+    $argsPlay = '"{0}" /Game/Dnipro/BAM{1}' -f $project, $argsCity
     if (-not $Editor) { $argsPlay += ' -game -windowed -ResX=1600 -ResY=900 -log' }
     Start-Process -FilePath $editorExe -ArgumentList $argsPlay -WorkingDirectory $PSScriptRoot
 } catch {

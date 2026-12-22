@@ -5,7 +5,7 @@ import json
 import math
 import random
 from PIL import Image, ImageDraw
-from .district import ROOT
+from .city import ROOT
 
 LIBRARY=ROOT/'data/surfaces'
 SOURCES={

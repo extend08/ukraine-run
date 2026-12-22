@@ -1,56 +1,10 @@
 import * as T from 'three';
 
-// Survey coordinates are stored in the same order as world.roads
-// (east, north). Headings run counterclockwise from east. The pull-offs are
-// hand-placed outside the carriageways and the pedestrian route centrelines.
-const bays = [
-  // 6-й Вечірній провулок, front and rear yards of Дунайська, 45.
-  [1847,327,-1.282,0x5c8194,'square'],
-  [1845.4,337,-1.275,0xa34532,'round'],
-  [1843.1,344.6,1.855,0xdacba3,'tavria'],
-  [1871.1,348.5,-1.28,0x5d816c,'samara'],
-  // Yard opposite the entrances on Дунайська, 43.
-  [1906.09,373.8,.293,0xb4a28c,'rack'],
-  [1981.72,396.62,3.435,0x406481,'samara'],
-  // Northern shoulder at Нікопольська, 36.
-  [1924,633.2,.218,0x8f9fad,'square'],
-  [1929.6,634.4,3.36,0x803429,'round'],
-  [1899,665,.29,0x4e657b,'samara'],
-  [1869,659,3.432,0xe0daba,'rack'],
-  // Street edges by schools and kindergarten, clear of the gates.
-  [1837,691.6,.29,0xcfccbf,'tavria'],
-  [1865,699,3.42,0x7b756c,'round'],
-  [1415,358,.29,0x346565,'samara'],
-  [1415,411.2,.29,0xdef0e6,'square'],
-  [1422,413.2,3.424,0x923628,'tavria'],
-  [1925,602,.29,0x91a398,'tavria'],
-  [1940,607,3.428,0x8b3437,'square'],
-  // Delivery bay behind the flower gate and the gravel lay-by west of the stalls.
-  [1816.7,532.4,3.42,0xe1dcd0,'truck'],
-  [1800,552.5,-1.28,0x537578,'rack'],
-  // The two cars visible beside the supermarket junction in the reference.
-  [1795.96,599.28,1.85,0x305d96,'square',.089],
-  [1798.24,586.33,-1.29,0x284939,'round',.086],
-  // Watchman's booth and the line of parked cars along the supermarket.
-  [1748.44,466.04,-1.285,0xc9c4af,'samara',.09],
-  [1746.48,472.76,-1.285,0x678188,'square',.09],
-  [1744.32,465.88,-1.285,0x435c4a,'round',.09],
-  [1803.59,576.06,-1.287,0xb4aaa0,'samara',.058],
-  [1807.30,562.77,-1.287,0x57758a,'tavria',.058],
-  // Невська, від майданчика біля хати до майстерні.
-  [1660.34,532.79,3.417,0x5170a8,'samara',.103],
-  [1723.88,546.96,1.846,0xad4536,'truck',.085],
-  // Tram terminus, near the hobby club and the music school.
-  [654,874,1.86,0x9f4339,'round'],
-  [657,1341,.26,0x5c9b9a,'tavria'],
-  [736,1048,1.86,0xe2d7ae,'rack'],
-  [755,1039,-1.29,0x924236,'samara'],
-  // Соцмісто.
-  [472.5,1879,.295,0xd9d1b6,'round'],
-  [478,1880.6,3.43,0x3e5966,'square'],
-  [482.1,1838,.285,0xa47942,'rack'],
-  [481,1867,.29,0xdcded7,'samara'],
-];
+// East and north in metres, the angle in radians counterclockwise from east.
+// The pull-offs are hand-placed outside the carriageways and the pedestrian
+// route centrelines. Other cities reuse these models, see park_cars.py.
+import lot from '../../../cities/kamianske-bam/parking.json';
+const bays = lot.map(c=>[c.x,c.y,c.angle,parseInt(c.color.slice(1),16),c.model,c.lift]);
 
 // The same neutral atlas can be multiplied by faded paint colours, and
 // contains the glazing, headlamps and folded canvas of the delivery truck.

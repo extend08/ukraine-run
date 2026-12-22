@@ -1,6 +1,6 @@
 """Prepare everything the game reads, from a fresh checkout. Run Setup.cmd.
 
-Builds the city from the map, then the models, trees and people, in the order
+Builds the first city, cities/kamianske-bam, from its map, then the models, trees and people, in the order
 the scripts depend on each other. A second run repeats only the steps whose
 sources changed, and everything after them. Logs are in build/setup.
 
@@ -39,10 +39,10 @@ def steps():
         ("node-packages", "Node packages", [npm, "ci"], [ROOT / "package-lock.json"]),
         ("city", "City from the map", [*PYTHON, "-m", "src.build"],
          [*sorted((ROOT / "src").glob("*.py")), *sorted(p for p in (ROOT / "data/surfaces").iterdir()),
-          ROOT / "data/city.json"]),
+          *sorted(p for p in (ROOT / "cities/kamianske-bam").rglob("*") if p.suffix in (".json", ".py"))]),
         ("world", "City tiles", *tool("export_world")),
         ("models", "Scooter, transport and trees", [node, str(models)],
-         [models, *sorted((TOOLS / "models").glob("*.js"))]),
+         [models, *sorted((TOOLS / "models").glob("*.js")), ROOT / "cities/kamianske-bam/parking.json"]),
         ("cars", "Cars", *tool("car_detail")),
         ("transit", "Buses and trams", *tool("transit_detail")),
         ("rider", "Rider", *tool("rider_detail", uses=["locals"])),

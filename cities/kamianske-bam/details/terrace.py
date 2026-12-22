@@ -14,7 +14,8 @@ from math import atan2, dist
 
 from shapely import Point, Polygon, constrained_delaunay_triangles, orient_polygons, union_all
 
-from .district import BUILDINGS, rect
+from src.district import BUILDINGS
+from src.kit import beam, rect
 
 DEPTH = 1.5
 FAR = 24.15              # foot of the hedge parapet, outward from the shop front
@@ -165,7 +166,6 @@ def finish(g):
         g.solid(rect(*at(W/2, d0+.15), 2*STAIRS-.1, .3, _angle(at)), -DEPTH, -.25*(k+1), 'dkcon', 'dkcon')
     run = .3*(steps-1)
     # A middle handrail splits the flight; it also keeps cars off the steps.
-    from .yard import beam
     beam(g, 'dkmetal', (*at(W/2, FAR+.3), .95), (*at(W/2, FAR-run), -DEPTH+.95), .03)
     for d in (FAR+.3, FAR-run):
         z = .95 if d > FAR else -DEPTH+.95

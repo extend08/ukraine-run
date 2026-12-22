@@ -762,10 +762,10 @@ def build(idx,entry):
 def settle(cars):
     """Stand the cars of the sunken ATB forecourt on its floor, once."""
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-    from src.terrace import depth
+    from src.district import hook
     for car in cars:
         if car["lift"]>=0:
-            car["lift"]=round(car["lift"]-depth(car["x"],car["y"]),3)
+            car["lift"]=round(car["lift"]-hook("depth",car["x"],car["y"],default=0),3)
 
 
 def main():

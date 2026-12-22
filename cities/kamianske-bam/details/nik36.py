@@ -13,10 +13,9 @@ import numpy as np
 from PIL import Image
 from shapely import Polygon
 
-from .district import rect
+from src.frontage import NIKOPOL
+from src.kit import beam, bench, rect
 from .dunaiska import StreetWall
-from .frontage import NIKOPOL
-from .yard import beam, bench
 
 
 BASE = 1.08

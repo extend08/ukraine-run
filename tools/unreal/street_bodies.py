@@ -3,7 +3,7 @@ from collections import defaultdict
 from itertools import product
 import json
 import numpy as np
-from export_world import DEFAULT_OUTPUT as DATA, HEADER, SECTION, VERTEX, encode
+from export_world import HEADER, SECTION, VERTEX, encode
 
 
 class Movable:
@@ -61,9 +61,8 @@ class Movable:
             'bicycle':(1.8,.51,0),'pot':(.88,.88,0),'bin_basket':(.55,.49,0)}[typ]
         self.groups.append([*f(x,0),1.5707963267948966-f.a,w,d,start,len(self.bodies)])
 
-    def write(self):
+    def write(self,dest):
         assert self.groups and 0<len(self.sections)<=1024
-        dest=DATA/'Models/street_bodies'
         dest.with_suffix('.dmesh').write_bytes(HEADER.pack(b'DRN1',len(self.sections))+b''.join(self.sections))
         dest.with_suffix('.json').write_text(json.dumps(dict(groups=self.groups,bodies=self.bodies),separators=(',',':')))
         print(len(self.groups),'street fixtures,',len(self.bodies),'bodies,',len(self.sections),'sections')

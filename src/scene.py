@@ -1,4 +1,4 @@
-"""Original geometry of the district.
+"""Original geometry of the selected city.
 All coordinates use local metres with Z up. Texture V runs bottom to top.
 """
 from collections import defaultdict
@@ -6,27 +6,12 @@ import math as m
 import random
 from shapely import (LineString, Point, Polygon, box, STRtree, constrained_delaunay_triangles,
                      orient_polygons, union_all, make_valid)
-from .district import BUILDINGS, LANDMARKS, CITY, ROADS, SPAN, BOUNDS, rect
+from .district import BUILDINGS, LANDMARKS, MARKED, PASSAGES, CITY, ROADS, WAYS, INFO, SPAN, BOUNDS, hook, unmarked
 from .geodata import parts
-from .frontage import Elevation, SCHOOLS
-from .school import custom_school
-from .school19 import custom_school19
-from .yard import details
-from .stop import stop
-from .church import custom_church
-from .volzka import home,volzka
+from .frontage import Elevation
+from .kit import rect
 from .sector import sector
-from .idalnia import idalnia
-from .landmarks import custom_landmark
-from .lanes import lanes,custom_lane
-from .garages import garages, custom_garage
-from .dunaiska import custom_dunaiska
-from .fences import yards
-from .junction import junction, corner_building, zabava
-from .nik36 import nik36
-from .nikyard import PANEL_BLOCKS, nikyard, water_tank
-from . import terrace
-from .d43 import d43, yard43
+from . import typical
 
 def triangles(p):
     if p.is_empty: return
@@ -73,35 +58,24 @@ class Scene:
         key=b['id']
         p=orient_polygons(Polygon(b['pts']).buffer(0).simplify(.12))
         if p.geom_type!='Polygon' or p.is_empty:return
-        if custom_dunaiska(self,b,p):return
-        if key!=331648733: # The covered walkway spans a service road at a height of five metres.
+        if hook('outline',self,b,p):return
+        if key not in PASSAGES: # A covered walkway stays open at the ground.
             self.footprints.append(p)
-        if key==1450785218:return water_tank(self,b,p)
-        if key==324333738:return zabava(self,b,p)
-        if key==44280553:return nik36(self,b,p)
-        if key==44280546:return d43(self,b,p)
-        if custom_landmark(self,b,p):return
-        if custom_garage(self,b,p):return
-        if custom_church(self,b,p):return
-        if custom_lane(self,b,p):return
-        if home(self,b,p):return
-        if custom_school(self,b,p):return
-        if custom_school19(self,b,p):return
-        if corner_building(self,b,p):return
+        if hook('building',self,b,p):return
+        if typical.building(self,b,p):return
         levels=b['floors'] or (1 if p.area<120 else 2 if p.area<380 else 3 if p.area<510 else 5)
         if b['kind']=='apartments' and not b['floors']: levels=5
         h=b['height'] or levels*3.1+.45
-        fac=(key%8)if levels<5 else (12+key%3)
-        sign=None
+        mark=MARKED.get(key,{})
+        fac=mark.get('facade',(key%8)if levels<5 else (12+key%3))
+        sign=mark.get('sign')
         if key in LANDMARKS:
             _,levels,h,fac,sign=LANDMARKS[key]
         self.volumes.append((key,levels,h))
         roof=('dkroof','dkzinc','dkrose','dkblue')[key%4] if levels<4 else 'dkroof'
-        if key<0: roof='dkgreen' if key!=-1 else 'dkred'
-        if key==41359678: roof='dkblue'  # The club's blue sheet roof, 2010 panorama.
-        if key==324330163: roof='dkroof'  # Flat bitumen roof behind a parapet.
+        roof=mark.get('roof',roof)
         self.lid(p,h,roof)
-        if key in PANEL_BLOCKS:return  # All four walls are detailed in nikyard.panel_block.
+        if not mark.get('walls',True):return  # The details draw them.
         pts=list(p.exterior.coords)
         longest=max(m.dist(a,c)for a,c in zip(pts,pts[1:]))
         for a,c in zip(pts,pts[1:]):
@@ -110,7 +84,7 @@ class Scene:
             u=(c[0]-a[0])/L; v=(c[1]-a[1])/L
             def at(s,d=0):
                 return (a[0]+s*u+v*d,a[1]+s*v-u*d)
-            if b['floors']>=5 or key in SCHOOLS or key<0 or key==34208088:
+            if b['floors']>=5 or key<0 or mark.get('style'):
                 Elevation(self,at,L,key,h,levels,sign).render()
                 continue
             if b['kind'] in ('garage','garages'):
@@ -158,7 +132,7 @@ class Scene:
                 for d in ([i*L/max(1,round(L/55)) + L/(2*max(1,round(L/55))) for i in range(max(1,round(L/55)))]):
                     z=min(h-1.42,4.1 if levels>2 else 3.2)
                     off=1.13 if levels>=5 else .11
-                    if key<0 and key!=-1:z=h-1.18
+                    if mark.get('kiosk'):z=h-1.18
                     self.wall(sign,at(d-width/2,off),at(d+width/2,off),z,z+width*.205)
         if levels>=5 and p.area>=110:
             x,y=p.representative_point().coords[0]
@@ -170,6 +144,16 @@ class Scene:
         ux,uy=.11*m.sin(angle),-.11*m.cos(angle)
         self.wall(mat,(x-dx+ux,y-dy+uy),(x+dx+ux,y+dy+uy),2.78,3.6)
         self.wall(mat,(x+dx-ux,y+dy-uy),(x-dx-ux,y-dy-uy),2.78,3.6)
+    def crossing(self,x,y,a,half=4):
+        """Zebra stripes across a street, a is the direction of the street."""
+        for i in range(-half,half+1):
+            self.ground['dkline'].append(Polygon(rect(x+i*.95*m.sin(a),y-i*.95*m.cos(a),3.2,.53,a)))
+    def shelter(self,x,y,a):
+        """An original open-sided shelter by a platform."""
+        for f in [-2.8,2.8]:
+            self.solid(rect(x+f*m.cos(a),y+f*m.sin(a),.14,.14),0,2.8,'dkmetal')
+        self.solid(rect(x,y,6.6,2.2,a),2.75,2.98,'dkteal')
+        self.solid(rect(x,y,4.5,.55,a),.33,.54,'dkwood')
     def roads(self):
         seeds=[]
         for r in ROADS:
@@ -186,7 +170,7 @@ class Scene:
                     pt=line.interpolate(pos)
                     q=line.interpolate(pos+1)
                     a=m.atan2(q.y-pt.y,q.x-pt.x)
-                    if r['id'] not in [338143915,338143916]:
+                    if WAYS.get(r['id'],{}).get('masts',True):
                         self.poles.append((pt.x,pt.y,a,'rail'))
                 continue
             if w>=5:
@@ -196,8 +180,7 @@ class Scene:
             if w>=8:
                 for i in range(4,int(line.length-4),9):
                     p=line.interpolate(i); q=line.interpolate(i+3.8)
-                    if r['id'] in (27107514,27158204,27158205,27158202,27158203,1367996956,27277581,474754267,150536241,150536249,150536255,150536257):continue
-                    if 1747<p.x<1781 and 561<p.y<610:continue
+                    if unmarked(r['id'],p.x,p.y):continue
                     self.ground['dkline'].append(LineString([p,q]).buffer(.071,cap_style=2))
                 for i in range(12,int(line.length-5),30):
                     p=line.interpolate(i); q=line.interpolate(i+1)
@@ -213,72 +196,31 @@ class Scene:
             w=Polygon(shape).buffer(0)
             self.water.append(w); self.obstacles.append(w)
             self.ground['dkwater'].append(w)
-        for x,y,w,d,a in [(1829,562,49,64,.282),(537,1860,130,44,.28),(385,1883,64,123,.28),
-                          (597,842,33,41,.28),(1938,549,99,108,.28)]:
-            self.ground['dkpave'].append(Polygon(rect(x,y,w,d,a)))
-        for x,y in [(1872,621),(1884,625),(1906,631),(1942,642),(1952,644),(1978,654),(1991,655)]:
-            self.trees.append((x,y,7+(x%4)*.66,(1,4,2,0)[x%4]))
-        for x,y,a in [(411,1807,.28),(649,1332,1.85),
-                      (345,1788,.28),(1253,701,1.85),(1847.7,302,1.85)]:
-            for i in range(-4,5):
-                self.ground['dkline'].append(Polygon(rect(x+i*.95*m.sin(a),y-i*.95*m.cos(a),3.2,.53,a)))
-        for x,y,mat in [(1810,496,'dkbam'),(602,851,'dktup'),(486,1836,'dksoc'),(416,1816,'dkural')]:
-            self.sign((x,y),mat,.28)
-        # Original open-sided shelters by the platforms.
-        for x,y,a in [(626,886,1.84),(1422,365,.29),(399,1815,.28)]:
-            for f in [-2.8,2.8]:
-                self.solid(rect(x+f*m.cos(a),y+f*m.sin(a),.14,.14),0,2.8,'dkmetal')
-            self.solid(rect(x,y,6.6,2.2,a),2.75,2.98,'dkteal')
-            self.solid(rect(x,y,4.5,.55,a),.33,.54,'dkwood')
-        # Steel sunflowers at the BAM market. Folded yellow blades, dark discs, green stems.
-        for x,y,z,r,theta in [(1811.9,539,3.55,1.04,.18),(1810.9,542.4,4.14,1.21,.25)]:
-            self.solid(rect(x+.42,y,.16,.16),0,z,'dkgreen')
-            self.solid(rect(x+.34,y,.44,.17),z-.08,z+.08,'dkgreen')
-            for side in [-1,1]:
-                q=[(x+.42,y,2.2),(x+.29,y+side*.74,2.72),(x+.15,y+side*1.25,1.77),
-                   (x+.30,y+side*.6,1.89)]
-                self.quad('dkgreen',*q);self.quad('dkgreen',*q[::-1])
-            def petal(a,d,t):
-                return (x-t-m.sin(theta)*d*m.cos(a),y+m.cos(theta)*d*m.cos(a),z+d*m.sin(a))
-            for i in range(22):
-                a=i*m.tau/22
-                edge=[petal(a+j*m.tau/22,r,0)for j in [0,1]]
-                rear=[petal(a+j*m.tau/22,r*.97,-.28)for j in [0,1]]
-                self.meshes['dkbase'].append(((*edge[0],.5+.5*m.cos(a),.5+.5*m.sin(a)),(x-.07,y,z,.5,.5),(*edge[1],.5+.5*m.cos(a+m.tau/22),.5+.5*m.sin(a+m.tau/22))))
-                self.meshes['dkgreen'].append(((*rear[1],1,1),(x+.28,y,z,.5,.5),(*rear[0],0,0)))
-                self.quad('dkgreen',edge[0],edge[1],rear[1],rear[0])
-                q=[edge[0],petal(a+.105,r*1.4,.29),petal(a+.19,r*1.27,.3),edge[1]]
-                self.quad('dkyellow',*q);self.quad('dkyellow',*q[::-1])
-        for x,y,h,c in [(1851,332,8.7,2),(1846,352,7.5,1),(1844,366,8.5,4),
-                        (1859,305,9.6,0),(1822,440,7,2)]:
-            self.trees.append((x,y,h,c))
+        hook('ground',self)
+        typical.ground(self)
         return seeds
     def make(self):
         for b in BUILDINGS:self.make_building(b)
         seeds=self.roads()
-        details(self)
-        yards(self)
-        junction(self)
-        garages(self)
-        lanes(self)
-        volzka(self)
-        stop(self)
-        nikyard(self)
-        yard43(self)
+        hook('scene',self)
+        typical.scene(self)
         sector(self)
-        idalnia(self)
-        self.poles=[p for p in self.poles if m.dist(p[:2],(1817.17,425.8))>2]
+        hook('after_houses',self)
         collision=STRtree(self.footprints+self.obstacles+[Polygon(p) for p in self.solids])
         rng=self.random
         X0,Y0,X1,Y1=BOUNDS
         area=(X1-X0)*(Y1-Y0)/SPAN**2
         seeds.extend((rng.uniform(X0+3,X1-3),rng.uniform(Y0+3,Y1-3))for _ in range(round(3800*area)))
+        for shape in CITY.get('green',()):  # Parks and woods of the map.
+            p=Polygon(shape).buffer(0); x0,y0,x1,y1=p.bounds
+            spots=((rng.uniform(x0,x1),rng.uniform(y0,y1))for _ in range(round((x1-x0)*(y1-y0)/75)))
+            seeds.extend(s for s in spots if p.covers(Point(s)))
         grid=set()
+        open_ground=INFO.get('no_trees',())
         for x,y in seeds:
             g=int((x-X0)/5.5),int((y-Y0)/5.5)
             if g in grid or not (X0+4<x<X1-4 and Y0+4<y<Y1-4):continue
-            if 1755<x<1868 and 558<y<625:continue
-            if 1830<x<1880 and 280<y<372:continue
+            if any(x0<x<x1 and y0<y<y1 for x0,y0,x1,y1 in open_ground):continue
             if len(collision.query(Point(x,y),predicate='dwithin',distance=1.75)):continue
             grid.add(g)
             self.trees.append((round(x,2),round(y,2),round(rng.uniform(6,15),2),rng.choice([0,1,1,2,3,4,4,6])))
@@ -300,8 +242,5 @@ class Scene:
                         for a,b in zip(pts,pts[1:]):
                             if m.dist(a,b)<.01:continue
                             self.wall('dkbase',b,a,.023,.179,m.dist(a,b)/2,.08)
-        # The ATB forecourt lies a metre below the street (src/terrace.py).
-        terrace.floor(self)
-        terrace.sink(self)
-        terrace.finish(self)
+        hook('relief',self)
         return self
