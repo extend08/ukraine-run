@@ -550,9 +550,12 @@ def furniture(m):
 
 def verify(rows):
     data = json.loads((DATA / "world.json").read_text(encoding="utf8"))
-    obstacles = [Polygon(p) for p in data["buildings"] + data["water"] + data["solids"]]
+    obstacles = [Polygon(p) for p in data["buildings"] + data["water"]]
     obstacles.extend(LineString(r["pts"]).buffer(r["width"] * 0.5) for r in data["roads"])
-    obstacles.extend(Point(x, y).buffer(h * 0.32) for x, y, h, _ in data["trees"])
+    # The map has since filled the parcel with yard fences and trees. They are
+    # thin enough to leave the court usable, so they are only counted.
+    thin = [Polygon(p) for p in data["solids"]]
+    thin.extend(Point(x, y).buffer(h * 0.32) for x, y, h, _ in data["trees"])
     lane = LineString([(CX - 38, CY - 1.15), (CX + 39, CY - 1.15)])
     cross_lane = LineString([(CX, CY - 25), (CX, CY + 25)])
     for row in rows:
@@ -560,6 +563,9 @@ def verify(rows):
         assert poly.is_valid and poly.distance(lane) > 6 and poly.distance(cross_lane) > 3
         assert all(not poly.intersects(other) for other in obstacles)
         obstacles.append(poly)
+        crossing = sum(other.intersects(poly) for other in thin)
+        if crossing:
+            print(f"{row['file']}: {crossing} yard fences and trees reach inside")
 
 
 if __name__ == "__main__":

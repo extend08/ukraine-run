@@ -42,6 +42,10 @@ __pycache__/
 /Unreal/UkraineRun/Content/DniproData/*
 !/Unreal/UkraineRun/Content/DniproData/*.txt
 !/Unreal/UkraineRun/Content/DniproData/*.json
+# Written by Setup.cmd and by the first start.
+/Unreal/UkraineRun/Content/DniproData/world.json
+/Unreal/UkraineRun/Content/DniproData/fleet.json
+/Unreal/UkraineRun/Content/DniproData/lumen.json
 # Measured from Epic's animation samples.
 /Unreal/UkraineRun/Content/DniproData/gaits.json
 /Unreal/UkraineRun/Content/DniproData/gasp_clips.json

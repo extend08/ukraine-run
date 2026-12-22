@@ -1,12 +1,8 @@
 """Original procedural surface tiles, signage and weathering for built geometry."""
-from PIL import Image,ImageFont,ImageDraw
+from PIL import Image,ImageDraw
 import numpy as np
-from pathlib import Path
 import random
-
-def font(sz):
-    path=Path('C:/Windows/Fonts/ARIALNB.TTF')
-    return ImageFont.truetype(str(path) if path.exists() else 'DejaVuSans-Bold.ttf',sz)
+from .fonts import narrow as font
 
 def weathered_tiles():
     rng=random.Random(742)

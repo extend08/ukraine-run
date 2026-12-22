@@ -4,18 +4,46 @@
 
 Поточна версія 0.21, Windows x64. Керування, зміни за версіями й авторів матеріалів описано в [README-UA.md](Unreal/UkraineRun/README-UA.md).
 
-## Стан проєкту
+## Як запустити
 
-**Лише з цього репозиторію гру поки не зібрати.** Тут є код, карта й інструменти, але немає важких і чужих матеріалів:
+Потрібні Windows x64 і:
+
+- [Unreal Engine 5.7](https://www.unrealengine.com/download) з Epic Games Launcher, близько 34 ГБ;
+- [Visual Studio 2022](https://visualstudio.microsoft.com/vs/older-downloads/) або Build Tools з компонентом «Розробка класичних застосунків мовою C++», Windows SDK і .NET Framework SDK 4.6.2 чи новішим;
+- [Python 3.11](https://www.python.org/downloads/), [Node.js](https://nodejs.org/) 24 і Google Chrome;
+- близько 5 ГБ вільного місця для самого проєкту.
+
+~~~powershell
+git clone https://github.com/extend08/ukraine-run.git
+cd ukraine-run
+.\Setup.cmd
+.\Unreal\UkraineRun\Start.cmd
+~~~
+
+`Setup.cmd` ставить пакети Python і Node, будує місто з карти, а потім моделі, дерева й людей. Це кілька хвилин. Повторний запуск починає з першого кроку, який змінився, решту пропускає. Якщо якийсь крок не вдався, команда покаже помилку й шлях до журналу.
+
+`Start.cmd` компілює гру й запускає її. **Перший запуск довгий, орієнтовно 30–40 хвилин:** рушій готує матеріали та непряме світло для всього міста. Вікно гри спершу може кілька хвилин не відповідати, це нормально. Далі гра стартує швидко. `Start.cmd -Editor` відкриває редактор.
+
+## Чого немає в репозиторії
+
+Гра працює і без цих матеріалів, лише простіша на вигляд: без музики й моделі пістолета, зі спрощеними людьми, машинами й текстурами.
 
 | Чого немає | Чому | Де взяти |
 | --- | --- | --- |
 | Люди MetaHuman | Ліцензія Epic дозволяє використання у грі, але не поширення вихідних файлів | Створює `Tools/mh_cast.py` через акаунт Epic |
 | Game Animation Sample, Lyra, Niagara Examples Pack | Те саме | Fab, безкоштовно |
 | Скани Quixel Megascans | Те саме, Fab Standard License | Fab, перелік у [Materials-HD-CC0.txt](Unreal/UkraineRun/Content/DniproData/Materials-HD-CC0.txt) |
-| Машини, рослини, зброя, звуки, музика | Розмір | Посилання у файлах `*.txt` в [DniproData](Unreal/UkraineRun/Content/DniproData) і в [MUSIC-UA.md](Unreal/UkraineRun/MUSIC-UA.md) |
+| Детальні машини, рослини, зброя, звуки, музика | Розмір | Посилання у файлах `*.txt` в [DniproData](Unreal/UkraineRun/Content/DniproData) і в [MUSIC-UA.md](Unreal/UkraineRun/MUSIC-UA.md) |
 
-Код поки розрахований на один район: координати, назви вулиць і будинки записані прямо в `src`. Частина скриптів очікує, що проєкт лежить у `C:\ai`.
+Їх додають скрипти `import_*.py` і `surfaces_hd.py` з `tools/unreal` та скрипти з `Unreal/UkraineRun/Tools`. Частина з них поки очікує, що проєкт лежить у `C:\ai`.
+
+## Як додати своє
+
+Код поки розрахований на один район: координати, назви вулиць і будинки записані прямо в `src`. Додати ціле місто ще складно, а от покращити цей район уже можна:
+
+1. Зміни потрібний файл у `src` або `tools/unreal`.
+2. Запусти `Setup.cmd`, він повторить змінений крок і все після нього, а потім `Start.cmd`.
+3. Перевір місто командою `.\.venv\Scripts\python tools\unreal\test_world.py` і надішли pull request.
 
 ## Що де лежить
 
@@ -23,40 +51,15 @@
 | --- | --- |
 | `Unreal/UkraineRun` | Проєкт гри: код C++, налаштування, власні матеріали, скрипти редактора |
 | `src` | Генератор міста: з карти OpenStreetMap робить будинки, дороги, двори й текстури |
-| `tools/unreal` | Експорт міста й моделей у формат гри, тести |
+| `tools/unreal` | Експорт міста й моделей у формат гри, тести. Порядок кроків записаний у `prepare.py` |
 | `data` | Знімок карти OpenStreetMap і 22 поверхні Poly Haven |
-
-## Як зібрати місто
-
-Потрібні Windows, Python 3.11 і шрифти Arial Bold та Arial Narrow Bold.
-
-~~~powershell
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-.\.venv\Scripts\python -m src.build
-.\.venv\Scripts\python tools\unreal\export_world.py
-~~~
-
-`src.build` створює `build/world.js`, дані карти в `build/map-data` і перелік поверхонь. `export_world.py` ділить місто на тайли й записує їх у `Unreal/UkraineRun/Content/DniproData`.
-
-Базові моделі скутера, автобусів, трамвая, машин і дерев робить `tools/unreal/export_models.cjs`. Йому потрібні Node.js 24 і Chrome:
-
-~~~powershell
-npm.cmd ci
-npm.cmd run models
-~~~
-
-Ця команда перезаписує моделі й текстури в `DniproData`. Після неї треба запустити `car_detail.py` і `transit_detail.py` з `tools/unreal`, бо саме вони роблять детальні машини, автобуси й трамваї.
-
-## Як зібрати гру
-
-Потрібні Unreal Engine 5.7, інструменти C++ Visual Studio 2022, Windows SDK, .NET Framework SDK 4.6.2 або новіший і матеріали з таблиці вище. `Unreal/UkraineRun/Start.cmd` збирає модуль і запускає гру, `Start.cmd -Editor` відкриває редактор. Подробиці й параметри автоматичних перевірок є в [README-UA.md](Unreal/UkraineRun/README-UA.md#проєкт-для-розробки).
 
 ## Тести
 
 - `tools/unreal/test_world.py` звіряє експортовані тайли з містом: межі, нормалі, площу кожного матеріалу.
 - `tools/unreal/test_drive.cpp` перевіряє рух, гальмування, ходьбу, стіни й камеру при 30, 60, 90 і 120 Гц. Команда компіляції записана на початку файлу.
 - `tools/unreal/test_route.py` запускає той самий тест на справжній карті: виїзди, арку, задні ворота школи й коло із 17 точок. **Зараз він не проходить:** шлях від старту кола до першої точки перегороджує підпірна стінка біля АТБ.
+- `-DniproCheck` та інші перевірки самої гри описані в [README-UA.md](Unreal/UkraineRun/README-UA.md#проєкт-для-розробки). Без музики `-DniproCheck` зупиняється на клавіші N.
 
 ## Карта
 

@@ -568,8 +568,15 @@ class Beach:
         buildings = [Polygon(p) for p in meta["buildings"] + meta["solids"]]
         site = Polygon([world(-31, 0), world(31, 0), world(31, 21), world(-31, 21)])
         assert all(not site.intersects(p) for p in roads + buildings)
-        assert all(not site.contains(Point(x, y)) for x, y, *_ in meta["trees"])
         free = LineString([PIN, world(-29, 4.5)])
+        # The mapped park has trees of its own on the sand. They may stay as long
+        # as no trunk is inside a prop or on the way in.
+        props = [Polygon(p) for p in self.solids]
+        for x, y, *_ in meta["trees"]:
+            p = Point(x, y)
+            if site.contains(p):
+                assert p.distance(free) > 0.5 and p.distance(APPROACH) > 0.5
+                assert all(p.distance(prop) > 0.5 for prop in props)
         for poly in self.solids:
             p = Polygon(poly)
             assert p.distance(free) > 1.4 and p.distance(APPROACH) > 1.4

@@ -119,8 +119,10 @@ try {
     $missing = @(Get-DniproMissingAssets)
     $needsSetup = $missing.Count -gt 0 -or (Test-Path -LiteralPath $pending -PathType Leaf)
     foreach ($file in @($project, (Join-Path $PSScriptRoot 'Content\DniproData\world.json'),
-                        (Join-Path $PSScriptRoot 'Content\DniproData\fleet.json'))) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing project file: $file" }
+                        (Join-Path $PSScriptRoot 'Content\DniproData\fleet.json'),
+                        # Written last by Setup.cmd, so the preparation has finished.
+                        (Join-Path $PSScriptRoot 'Content\DniproData\Models\Arcade\dummy.dmesh'))) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing project file: $file. In a fresh checkout run Setup.cmd in the repository root first." }
     }
     if ($needsSetup) {
         if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Missing asset script: $setup" }

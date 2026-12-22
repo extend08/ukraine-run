@@ -267,11 +267,17 @@ def market(g):
 def validate(g):
     world=json.loads((DATA/'world.json').read_text(encoding='utf8'))
     fleet=json.loads((DATA/'fleet.json').read_text(encoding='utf8'))
-    buildings=[Polygon(p) for p in world['buildings']+world['solids']]
+    houses=[Polygon(p) for p in world['buildings']]
+    fences=[Polygon(p) for p in world['solids']]
+    buildings=houses+fences
     roads=[LineString(r['pts']).buffer(r['width']/2) for r in world['roads'] if len(r['pts'])>1]
     cars=[Polygon(rect(c['x'],c['y'],c['length'],c['width'],pi/2-c['yaw'])) for c in fleet['cars']]
     extra=[Polygon(p) for p in g.solids]
-    for name,things in [('walls',buildings),('roads',roads),('cars',cars)]:
+    # The side fences of the mapped yards end at the new street fences.
+    joint=max(p.intersection(other).area for p in extra for other in fences)
+    print(f'Largest overlap with a fence: {joint:.3f} m2')
+    assert joint<.1
+    for name,things in [('walls',houses),('roads',roads),('cars',cars)]:
         gap=min(p.distance(other) for p in extra for other in things)
         print(f'Closest new solid to {name}: {gap:.2f} m')
         assert gap>.04

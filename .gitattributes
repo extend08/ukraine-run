@@ -1,0 +1,4 @@
+# Windows batch files need CRLF, also in a ZIP download.
+*.cmd text eol=crlf
+# Rewritten by src.build with LF.
+/Unreal/UkraineRun/Content/DniproData/Materials-CC0.txt text eol=lf

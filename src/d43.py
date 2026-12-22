@@ -7,15 +7,15 @@ Small fittings and finishes are variations on the neighbouring BAM blocks.
 
 import itertools
 from math import atan2, dist, pi
-from pathlib import Path
 from random import Random
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 from shapely import LineString, Point, Polygon, STRtree
 
 from .district import ROADS, rect
 from .dunaiska import StreetWall
+from .fonts import narrow
 from .yard import beam, bench, refuse
 
 D43 = 44280546
@@ -94,10 +94,7 @@ def d43_textures():
         "dk43chip": grain(chips, 11),
         "dk43stair": grain(pane, 5),
     }
-    face = Path("C:/Windows/Fonts/ARIALNB.TTF")
-    font = ImageFont.truetype(
-        str(face) if face.is_file() else "DejaVuSans-Bold.ttf", 87
-    )
+    font = narrow(87)
     for n in range(1, 7):
         plate = Image.new("RGB", (128, 128), "#234c59")
         d = ImageDraw.Draw(plate)

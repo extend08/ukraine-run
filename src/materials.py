@@ -13,9 +13,9 @@ from .nik36 import nik36_textures
 from .nikyard import nikyard_textures
 from .d43 import d43_textures
 from .landmarks import landmark_textures
-from pathlib import Path
+from .fonts import narrow
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageColor
+from PIL import Image, ImageDraw, ImageColor
 
 COLORS = {
     'dkroad':'#585961', 'dkpath':'#aba69f', 'dkpave':'#d4c3a9', 'dkrail':'#554942',
@@ -137,9 +137,8 @@ def texture_set():
         im=Image.new('RGB',(512,96),bg)
         dr=ImageDraw.Draw(im)
         dr.rectangle((5,5,506,90),outline=fg,width=2)
-        fontfile=Path('C:/Windows/Fonts/ARIALNB.TTF')
         for size in range(56,14,-1):
-            f=ImageFont.truetype(str(fontfile) if fontfile.is_file() else 'DejaVuSans-Bold.ttf',size)
+            f=narrow(size)
             if dr.textlength(s,font=f)<475: break
         dr.text((256,45),s,font=f,anchor='mm',fill=fg)
         textures[k]=im.resize((512,128),Image.Resampling.LANCZOS)
