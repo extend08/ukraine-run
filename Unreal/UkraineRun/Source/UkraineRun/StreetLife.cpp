@@ -907,7 +907,9 @@ void ADniproPawn::Sit(double Dt)
         const FVector2D Face=-V,Left(-Face.Y,Face.X);
         const double Heading=std::atan2(Face.X,Face.Y);
         const FVector2D Pelvis=FVector2D(B.X,B.Y)+U*Along+V*.06;
-        const double Ground=City->GroundAt(FVector2D(DniproSpace::Location(Pelvis.X,Pelvis.Y)))*.01;
+        // Benches are built up from zero (src/kit.py: the seat's top is at
+        // .489), and the height map here often reads the seat itself.
+        constexpr double Ground=0.;
         // The clip's hips sit 12.5 cm behind and 3 cm left of its root, 52.6 cm up.
         const FVector2D Root=Pelvis+Face*.125-Left*.03;
         N.At=Root;

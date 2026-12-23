@@ -246,6 +246,27 @@ def read(name):
     return path,v,[(t,p) for t,p in sections if t in ('ue_honda','ue_plate')]
 
 
+def shade(v,limit=38.):
+    """Round the shading across edges softer than the limit, in degrees. The
+    panels are coarse, and with flat normals the sun picked out every facet."""
+    p=v['p'].reshape(-1,3,3).astype(float)
+    n=np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0])
+    area=np.linalg.norm(n,axis=1)
+    n/=np.maximum(area,1e-9)[:,None]
+    n[(n*v['n'].reshape(-1,3,3).mean(1)).sum(1)<0]*=-1
+    corner=np.unique(np.round(v['p'],2),axis=0,return_inverse=True)[1].ravel()
+    order=np.argsort(corner,kind='stable')
+    out=v.copy()
+    for at in np.split(order,np.flatnonzero(np.diff(corner[order]))+1):
+        face=at//3
+        near=n[face]@n[face].T>math.cos(math.radians(limit))
+        mean=near@(n[face]*area[face][:,None])
+        size=np.linalg.norm(mean,axis=1)
+        ok=size>1e-9
+        out['n'][at[ok]]=mean[ok]/size[ok][:,None]
+    return out
+
+
 def build():
     rider,base,stickers=read('rider')
     parked,lean,decals=read('scooter')
@@ -254,7 +275,7 @@ def build():
     a=np.column_stack((base['p'],np.ones(len(base))))
     mat=np.linalg.lstsq(a,lean['p'],rcond=None)[0]
     assert np.max(np.abs(a@mat-lean['p']))<.001
-    metal=bike()
+    base,lean,metal=shade(base),shade(lean),shade(bike())
     side=metal.copy()
     side['p']=metal['p']@mat[:3]+mat[3]
     side['n']=metal['n']@mat[:3]

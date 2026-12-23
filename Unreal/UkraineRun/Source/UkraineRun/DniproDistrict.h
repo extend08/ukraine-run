@@ -185,6 +185,8 @@ private:
     TArray<FString> LumenPlants;
     TArray<FDniproDump> Dumps;
     TArray<TArray<FVector2D>> Footprints;
+    // Water and beach sand: nothing is scattered there.
+    TArray<TArray<FVector2D>> Bare;
     TArray<int32> TileGrid;
     FVector2D GridOrigin=FVector2D::ZeroVector;
     int32 GridW=0,GridH=0;

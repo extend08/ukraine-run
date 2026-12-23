@@ -33,10 +33,9 @@ def mat(c, rough=.7):
 
 
 def footprint(x, y_scale=1.):
-    """Half width of the sole at x (cm from the ankle)."""
-    t = np.clip((x+7.)/(BALL+8.5+7.), 0, 1)
-    w = 3.4+2.4*np.sin(np.pi*np.clip(t*1.25, 0, 1))**.8
-    w *= np.where(t > .82, np.sqrt(np.clip((1-t)/.18, 0, 1))*.55+.45, 1.)
+    """Half width of the sole at x (cm from the ankle), widest at the ball."""
+    w = np.interp(x, [-7.5, -5.5, -2., 5., 11., 15., 18.5, 21., 22.8],
+                  [2.3, 3.4, 3.9, 4.2, 5.2, 5.4, 4.9, 3.7, 1.9])
     return w*y_scale
 
 
@@ -56,6 +55,20 @@ def sole(m, c, x0, x1, z0, h, origin_x=0.):
             m.face(mat(c, .85), [a, b, cc, d], (0, mid[1], mid[2]-(z0+h/2)))
     for ring, sgn in ((rings[0], -1), (rings[-1], 1)):
         m.face(mat(c, .85), ring, (sgn, 0, 0), [(0, 0)]*len(ring))
+
+
+def ball_roll(m, c, r):
+    """The sole under the ball joint, rolled back into the shoe: when the toes
+    bend up, it fills the gap that opens behind them. Toe frame."""
+    angles = np.radians(np.linspace(-90, -175, 9))
+    half = [footprint(BALL+r*np.cos(a))+.3 for a in angles]
+    for (a, w), (b, v) in zip(zip(angles, half), list(zip(angles, half))[1:]):
+        p, q = (r*np.cos(a), r*np.sin(a)), (r*np.cos(b), r*np.sin(b))
+        mid = (a+b)/2
+        m.face(mat(c, .85), [(p[0], -w, p[1]), (p[0], w, p[1]), (q[0], v, q[1]), (q[0], -v, q[1])],
+               (np.cos(mid), 0, np.sin(mid)))
+        for s in (-1, 1):
+            m.face(mat(c, .85), [(0, s*w, 0), (p[0], s*w, p[1]), (q[0], s*v, q[1])], (0, s, 0), [(0, 0)]*3)
 
 
 def upper_shell(m, c, x0, x1, z_sole, top, origin_x=0., open_back=False):
@@ -96,11 +109,11 @@ def heel_part(style):
                 pod(m, mat(uc, .55), np.mean([a, b], axis=0), (1., max(abs(a[1]-b[1]), 1.)*.6, 1.), 8, 4, 2.5)
         pod(m, mat(uc, .55), (-6.5, 0, zs+4.5), (1., 4., 3.), 10, 5, 2.5)
         return m
-    sole(m, sc, -7.5, BALL, zs-.3, 2.6 if kind == 'sneaker' else 1.6)
+    sole(m, sc, -7.5, BALL, zs-.7, 3. if kind == 'sneaker' else 2.)
     collar = 3.2 if kind == 'sneaker' else (1.0 if kind == 'flat' else 1.8)
-    top = (lambda x: zs+np.interp(x, [-7.5, -3, 3, 9, BALL], [ANKLE+collar, ANKLE+collar-.3, ANKLE+1.8, 8., 7.2]))
+    top = (lambda x: zs+np.interp(x, [-7.5, -3, 3, 9, BALL], [ANKLE+collar, ANKLE+collar-.3, ANKLE+1.8, 9., 8.4]))
     if kind == 'flat':
-        top = (lambda x: zs+np.interp(x, [-7.5, -3, 3, 9, BALL], [5.6, 5.4, 6.4, 7.4, 6.9]))
+        top = (lambda x: zs+np.interp(x, [-7.5, -3, 3, 9, BALL], [5.6, 5.4, 6.8, 8.2, 7.9]))
     upper_shell(m, uc, -7.3, BALL+.5, zs+1.8, top)
     if kind == 'sneaker':
         # Stripe along the side, lace bars, the heel tab.
@@ -120,15 +133,16 @@ def toe_part(style):
     sc, uc, tc, kind = STYLES[style]
     m = Mesh()
     zs = -BALL_Z
+    ball_roll(m, sc, BALL_Z+(.2 if kind == 'sandal' else .7))
     if kind == 'sandal':
         sole(m, sc, -1., 8.5, zs-.2, 1.8, BALL)
         pts = [(2.5, -footprint(BALL+2.5)-.2, zs+1.6), (2.5, 0, zs+6.4), (2.5, footprint(BALL+2.5)+.2, zs+1.6)]
         for a, b in zip(pts, pts[1:]):
             pod(m, mat(uc, .55), np.mean([a, b], axis=0), (1.2, max(abs(a[1]-b[1]), 1.)*.6, 1.), 8, 4, 2.5)
         return m
-    sole(m, sc, -1., 8.8, zs-.3, 2.6 if kind == 'sneaker' else 1.6, BALL)
-    h = 7.0 if kind != 'flat' else 6.6
-    top = (lambda x: zs+np.interp(x, [-1, 3, 6.5, 8.6], [h, h-.6, h-2.2, 2.6]))
+    sole(m, sc, -1., 8.8, zs-.7, 3. if kind == 'sneaker' else 2., BALL)
+    h = 8.2 if kind != 'flat' else 7.7
+    top = (lambda x: zs+np.interp(x, [-1, 3, 6.5, 8.6], [h, h-.9, h-2.9, 2.9]))
     upper_shell(m, uc, -1.2, 8.7, zs+1.8, top, BALL, open_back=True)
     if kind == 'sneaker':
         pod(m, mat(sc, .7), (7.6, 0, zs+1.6), (1.4, footprint(BALL+7.6)+.4, 1.5), 10, 5, 2.5)

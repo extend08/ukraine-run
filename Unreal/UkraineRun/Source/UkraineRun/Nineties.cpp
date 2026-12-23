@@ -519,6 +519,28 @@ void ADniproDistrict::ReadNineties(const FJsonObject& Data)
         const int32 Y=FMath::RoundToInt32((Tiles[I].Center.Y-GridOrigin.Y-7000.)/14000.);
         if (X>=0 && X<GridW && Y>=0 && Y<GridH) TileGrid[X+Y*GridW]=I;
     }
+    auto Corner=[](const TSharedPtr<FJsonValue>& Point)
+    {
+        const auto& XY=Point->AsArray();
+        return FVector2D(DniproSpace::Location(XY[0]->AsNumber(),XY[1]->AsNumber()));
+    };
+    const TArray<TSharedPtr<FJsonValue>>* Water=nullptr;
+    if (Data.TryGetArrayField(TEXT("water"),Water))
+        for (const auto& Item:*Water)
+        {
+            auto& Poly=Bare.AddDefaulted_GetRef();
+            for (const auto& Point:Item->AsArray()) Poly.Add(Corner(Point));
+        }
+    // The sand reaches some 20 m inland from the line of the beach
+    // (tools/unreal/beach.py, terrain).
+    const TSharedPtr<FJsonObject>* City=nullptr;
+    const TArray<TSharedPtr<FJsonValue>>* Shore=nullptr;
+    if (Data.TryGetObjectField(TEXT("city"),City) && (*City)->TryGetArrayField(TEXT("beach"),Shore) && Shore->Num()==2)
+    {
+        const FVector2D A=Corner((*Shore)[0]),B=Corner((*Shore)[1]);
+        const FVector2D Bank=(B-A).GetSafeNormal(),Inland(Bank.Y,-Bank.X);
+        Bare.Add({A,B,B+Inland*2050.,A+Inland*2050.});
+    }
     const TArray<TSharedPtr<FJsonValue>>* Buildings=nullptr;
     if (!Data.TryGetArrayField(TEXT("buildings"),Buildings)) return;
     for (const auto& Item:*Buildings)
@@ -721,6 +743,7 @@ UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
         if (Z>2.5) continue;
         bool Blocked=false;
         for (const int32 B:Local) if (Nineties::Inside(Footprints[B],P)) { Blocked=true; break; }
+        for (const auto& Poly:Bare) if (!Blocked && Nineties::Inside(Poly,P)) Blocked=true;
         if (Blocked) continue;
         const float Roll=R.FRand();
         if (Roll<.42f) { Weeds(O,FVector(P.X,P.Y,Z),R.FRandRange(30.f,130.f),R); continue; }

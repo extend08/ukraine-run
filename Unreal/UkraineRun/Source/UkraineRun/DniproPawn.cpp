@@ -368,7 +368,7 @@ bool ADniproPawn::LoadScene()
 void ADniproPawn::Sync(bool Immediate,double Delta)
 {
     auto& Sim=State.Sim;
-    const FVector Flat=DniproSpace::Location(Sim.x,Sim.y,.112);
+    const FVector Flat=DniproSpace::Location(Sim.x,Sim.y,.006);
     const double Ground=City?City->GroundAt(FVector2D(Flat.X,Flat.Y))*.01:0.;
     if (Immediate) { FootZ=Ground; FootVz=0; FootAir=false; Sim.air=false; }
     // On foot the camera follows the feet, jumps included, a little damped.
@@ -382,7 +382,7 @@ void ADniproPawn::Sync(bool Immediate,double Delta)
         auto& V=Vehicles[Active];
         V.Position=FVector2D(Sim.x,Sim.y);
         V.Heading=Sim.yaw;
-        V.Height=.112+GroundM;
+        V.Height=.006+GroundM;
         PositionBody(V);
     }
     CameraPose=Sim.camera(Delta,[this](double X,double Y,double Radius){
@@ -404,7 +404,7 @@ void ADniproPawn::Sync(bool Immediate,double Delta)
     if (Active>=0)
     {
         const FVector Axis(Forward.Y,Forward.X,0.);
-        Effects->TireTrail(DniproSpace::Location(Contact.X,Contact.Y,.112+GroundM),Axis*(100.*Sim.speed),
+        Effects->TireTrail(DniproSpace::Location(Contact.X,Contact.Y,.006+GroundM),Axis*(100.*Sim.speed),
             Loose,Active==0,float(Delta),Axis);
     }
     else if (!FootAir && !Immediate)

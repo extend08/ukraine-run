@@ -29,6 +29,10 @@ BUDGET = 90000  # triangles per car
 
 CARS = {
     'vaz2107': dict(file='vaz_2107.glb', length=414.5, forward='-z', paint=['Material_60'], name='ВАЗ 2107',
+                    # Rubber mud flaps; the tail lamps' clear covers become
+                    # lenses: reversing light, stop and tail, turn signal.
+                    recolor={'Material_59': '1b1b1c'}, drop=['Material_37'],
+                    lens={'Material_57': [(0, 'd9d4c8'), (43, 'a3130f'), (56.5, 'd9701a')]},
                     credit='"Vaz 2107" by Ford mondeo (@tnikita)', uid='4315e4d4f2aa48a7afe22ae759931f23'),
     'vaz2109': dict(file='vaz_2109.glb', length=400.6, forward='-z', paint=['2109'], name='ВАЗ 2109',
                     credit='"VAZ 2109" by Ford mondeo (@tnikita)', uid='cae567b477284a0c978da6e68d660200'),
@@ -269,12 +273,51 @@ def find_wheels(parts):
     return labels, [h[0] for h in hubs]
 
 
+def cut(tri, n, y):
+    """Split triangles where |Y| crosses y, so that bands get clean edges."""
+    out, normals = [], []
+    for t, m in zip(tri, n):
+        side = np.abs(t[:, 1]) > y
+        if side.all() or not side.any():
+            out.append(t)
+            normals.append(m)
+            continue
+        k = int(np.flatnonzero(side == (side.sum() == 1))[0])
+        a, b, c = (k, (k+1) % 3, (k+2) % 3)
+        s = np.sign(t[:, 1].mean())
+        f, g = ((s*y-t[a, 1])/(t[e, 1]-t[a, 1]) for e in (b, c))
+        p, q = t[a]+f*(t[b]-t[a]), t[a]+g*(t[c]-t[a])
+        u, v = m[a]+f*(m[b]-m[a]), m[a]+g*(m[c]-m[a])
+        out += [np.array((t[a], p, q)), np.array((p, t[b], t[c])), np.array((p, t[c], q))]
+        normals += [np.array((m[a], u, v)), np.array((u, m[b], m[c])), np.array((u, m[c], v))]
+    return np.array(out), np.array(normals)
+
+
+def steered(parts, hub, k):
+    """Angle in radians that a front wheel was modelled turned by: the axle is
+    the direction in which the wheel is thinnest."""
+    tri = np.concatenate([p['v'][p['f'][p['wheel'] == k]] for p in parts])
+    w = np.linalg.norm(np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]), axis=1)
+    c = tri.mean(1)-hub
+    a, own = 0., np.full(len(c), True)
+    for _ in range(4):
+        # Without the steering arms, which reach far inside of the wheel.
+        d, m = c[own], w[own][:, None]
+        d = d-(d*m).sum(0)/m.sum()
+        axle = np.linalg.eigh((d*m).T@d)[1][:, 0]
+        a = (np.arctan2(axle[0], axle[1])+np.pi/2) % np.pi-np.pi/2
+        own = -(c[:, 0]*np.sin(a)+c[:, 1]*np.cos(a))*np.sign(hub[1]) < 24
+    return a
+
+
 def build(key, cfg, paint_hex, textures):
     parts = decimate(load(cfg), cfg.get('budget', BUDGET))
     found = find_wheels(parts)
     if found:
         for p, lab in zip(parts, found[0]):
             p['wheel'] = lab
+    # Some models come with the front wheels turned: the game steers them.
+    turned = [steered(parts, found[1][k], k) if found else 0. for k in range(2)]
     sections = {}
 
     def put(sec, tri_p, tri_n, tri_uv, rgba, wheel=None):
@@ -287,9 +330,30 @@ def build(key, cfg, paint_hex, textures):
         tri_p = p['v'][p['f']]
         tri_n = p['n'][p['f']]
         wl = p.get('wheel')
+        for k, a in enumerate(turned):
+            if abs(a) < .05:
+                continue
+            hub = found[1][k]
+            R = np.array(((np.cos(a), np.sin(a), 0), (-np.sin(a), np.cos(a), 0), (0, 0, 1)))
+            straight = (tri_p-hub)@R+hub
+            # Steering arms and the like stay on the body.
+            wl[(wl == k) & (np.abs(straight[:, :, 1]).min(1) < abs(hub[1])-24)] = -1
+            on = wl == k
+            tri_p[on] = straight[on]
+            tri_n[on] = tri_n[on]@R
         tex = getattr(m, 'baseColorTexture', None)
         fac = factor(m)
         paint = name in cfg['paint']
+        if name in cfg.get('lens', {}):
+            bands = cfg['lens'][name]
+            for y, _ in bands[1:]:
+                tri_p, tri_n = cut(tri_p, tri_n, y)
+            at = np.abs(tri_p[:, :, 1].mean(1))
+            for (y, hexed), (end, _) in zip(bands, bands[1:]+[(1e9, '')]):
+                s = (at >= y) & (at < end)
+                put('ue_car', tri_p[s], tri_n[s], np.full((s.sum(), 3, 2), .125),
+                    (*bytes.fromhex(hexed), int(.22*255)))
+            continue
         if is_glass(name, m):
             rgb = srgb(fac[:3]*.55+.02)
             alpha = int(255*np.clip(fac[3] if fac[3] < .99 else .5, .3, .65))
@@ -306,6 +370,8 @@ def build(key, cfg, paint_hex, textures):
             put(sec, tri_p, tri_n, p['uv'][p['f']], (*(rgb*255).astype(int), int(rough*255)), wl)
             continue
         rgb = np.array([int(paint_hex[i:i+2], 16) for i in (0, 2, 4)])/255. if paint and paint_hex else srgb(fac[:3])
+        if name in cfg.get('recolor', {}):
+            rgb = np.array(list(bytes.fromhex(cfg['recolor'][name])))/255.
         uv = np.full(tri_p.shape[:2]+(2,), .125)
         zone = cfg.get('paint_faces', {}).get(name)
         if zone is not None and paint_hex:
