@@ -1,4 +1,6 @@
 #include "DniproPawn.h"
+#include "Engine/Engine.h"
+#include "ContentStreaming.h"
 #include "ArcadeFX.h"
 #include "DniproDistrict.h"
 #include "ShaderCompiler.h"
@@ -339,6 +341,22 @@ void ADniproPawn::ShotFrame()
     }
     TArray<FString> F;
     Shots[ShotIndex].ParseIntoArrayWS(F);
+    // Stills must not catch textures half streamed in.
+    if (ShotFrames==34) IStreamingManager::Get().StreamAllResources(4.f);
+    if (F[0]==TEXT("day") || F[0]==TEXT("evening"))
+    {
+        // The light for the pictures that follow.
+        Daylight(F[0]==TEXT("evening"));
+        ++ShotIndex;
+        return;
+    }
+    if (F.Num()>=2 && F[0]==TEXT("exec"))
+    {
+        // exec COMMAND: a console command before the next picture.
+        GEngine->Exec(GetWorld(),*Shots[ShotIndex].TrimStartAndEnd().RightChop(5));
+        ++ShotIndex;
+        return;
+    }
     if (F.Num()==3 && F[1]==TEXT("site") && City)
     {
         // name site N: look at the drinkers by the N-th nearest container site
@@ -395,9 +413,13 @@ void ADniproPawn::ShotFrame()
     {
         // name hero POSE angle distance height pitch fov: the hero near the
         // start, standing, walking, running, mid-jump, falling, landing, on
-        // the scooter or at the wheel of the first fleet car. Angle 0 is in
-        // front of him; he stays on the spot so the framing holds.
-        const FString Pose=F[2];
+        // the scooter, getting on it (mount) or at the wheel of the first fleet car. Angle 0 is in
+        // front of him; he stays on the spot so the framing holds. On wheels
+        // the pose may name a manoeuvre after a dot (scooter.turn, car3.drift,
+        // car.brake, scooter.go, car.jolt), driven for the last second before
+        // the picture; distance 0 keeps the game's own camera.
+        FString Pose=F[2],Trick;
+        F[2].Split(TEXT("."),&Pose,&Trick);
         auto& Sim=State.Sim;
         if (ShotFrames==0)
         {
@@ -411,9 +433,11 @@ void ADniproPawn::ShotFrame()
                 Active=-1;
                 Sim.ride=Sim.car=false;
                 Sim.reset(1849.,317.,FMath::DegreesToRadians(106.3));
+                if (Pose==TEXT("mount")) Sim.reset(Vehicles[0].Position.X+.9,Vehicles[0].Position.Y,FMath::DegreesToRadians(-90.));
                 Sync(true,0);
             }
         }
+        if (Pose==TEXT("mount") && ShotFrames==36) ChangeSeat(false);
         const double Frame=.033;
         Elapsed+=Frame;
         // aim: the Makarov raised (aimleft/aimright/aimback: stepping that
@@ -479,12 +503,33 @@ void ADniproPawn::ShotFrame()
             if ((Pose==TEXT("fall")||Pose==TEXT("tumble")) && ShotFrames==28) { FootZ+=2.9; FootAir=true; FootVz=0; }
             Hop(Frame,Takeoff);
         }
+        if (Active>=0 && !Trick.IsEmpty())
+        {
+            const int32 Left=45-ShotFrames;
+            if (Left==44)
+            {
+                // The wide start of Danube Street, clear of walls.
+                Sim.reset(1842.5,317.6,FMath::DegreesToRadians(-16.3));
+                Sync(true,0);
+            }
+            if (Left==34) Sim.speed=Trick==TEXT("drift")?13.:Trick==TEXT("brake")?15.:Trick==TEXT("go")?0.:Active==0?9.:10.5;
+            Dnipro::Input Keys;
+            if (Left<34)
+            {
+                Keys.throttle=Trick==TEXT("brake")?(Left<13?-1.:0.):Trick==TEXT("drift")?0.:Trick==TEXT("go")?1.:.35;
+                if (Trick==TEXT("turn") || Trick==TEXT("drift")) Keys.turn=Left<26?1.:0.;
+                if (Trick==TEXT("left")) Keys.turn=Left<26?-1.:0.;
+                Keys.stop=Trick==TEXT("drift") && Left<24;
+            }
+            Sim.grip=1.;
+            Sim.step(Frame,Keys,[](double,double,double){ return true; });
+        }
         Sync(false,Frame);
         const FVector2D Target=Active<0?FVector2D(Sim.x,Sim.y):Vehicles[Active].Position;
         const double Heading=Active<0?Sim.yaw:Vehicles[Active].Heading;
         const double A=Heading+FMath::DegreesToRadians(FCString::Atod(*F[3])),D=FCString::Atod(*F[4]);
         const FVector2D From=Target+FVector2D(std::sin(A),std::cos(A))*D,Look=Target-From;
-        CameraPose={From.X,From.Y,FCString::Atod(*F[5]),std::atan2(Look.X,Look.Y),
+        if (D>0.) CameraPose={From.X,From.Y,FCString::Atod(*F[5]),std::atan2(Look.X,Look.Y),
                     FMath::DegreesToRadians(FCString::Atod(*F[6])),FCString::Atod(*F[7]),false};
         // fireN: the picture N frames after the shot (default 2).
         const int32 Take=Firing?41+FMath::Max(1,Pose.Len()>4?FCString::Atoi(*Pose+4):1):

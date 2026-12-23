@@ -38,6 +38,9 @@ struct FOut
     {
         const FVector N=FVector::CrossProduct(C-A,B-A).GetSafeNormal(1.e-12,FVector::UpVector);
         const FVector T=(B-A).GetSafeNormal(1.e-12,FVector::ForwardVector);
+        // UV0 is uploaded as half floats: far from the origin whole repeats have
+        // to go, or the texture breaks up into stripes.
+        const FVector2D Whole(FMath::RoundToDouble((A.X+B.X+C.X)/600.),FMath::RoundToDouble((A.Y+B.Y+C.Y)/600.));
         for (const FVector* P:{&A,&B,&C})
         {
             FProcMeshVertex V;
@@ -45,7 +48,7 @@ struct FOut
             V.Normal=N;
             V.Tangent=FProcMeshTangent(T,false);
             V.Color=Color;
-            V.UV0=FVector2D(P->X/200.,P->Y/200.);
+            V.UV0=FVector2D(P->X/200.,P->Y/200.)-Whole;
             S.ProcIndexBuffer.Add(S.ProcVertexBuffer.Num());
             S.ProcVertexBuffer.Add(V);
             S.SectionLocalBox+=*P;
@@ -601,21 +604,21 @@ void ADniproDistrict::ReadNineties(const FJsonObject& Data)
     UE_LOG(LogTemp,Display,TEXT("DNIPRO_NINETIES blocks=%d dumps=%d"),Footprints.Num(),Dumps.Num());
 }
 
-void ADniproDistrict::MapGround(FDniproTile& Tile)
+void ADniproDistrict::MapGround(const FDniproTile& Tile,FDniproStock& Out) const
 {
     using namespace Nineties;
-    auto* City=Tile.City.Get();
-    if (!City) return;
     // Unset cells read as street level. Sunken ground (the ATB forecourt,
     // details/terrace.py) has no grass above it, so its floor is the highest.
-    Tile.Ground.Init(-1.e6f,Side*Side);
+    Out.Ground.Init(-1.e6f,Side*Side);
+    Out.Hard.Init(false,Side*Side);
     const FVector2D Origin=Tile.Center-FVector2D(TileHalf,TileHalf);
-    for (int32 S=0;S<City->GetNumSections();++S)
+    for (const auto& Part:Out.Parts)
     {
-        const auto* Section=City->GetProcMeshSection(S);
-        if (!Section || Section->SectionLocalBox.Min.Z>80.) continue;
-        const auto& V=Section->ProcVertexBuffer;
-        const auto& Id=Section->ProcIndexBuffer;
+        if (Part.Buffers.SectionLocalBox.Min.Z>80.) continue;
+        const auto& V=Part.Buffers.ProcVertexBuffer;
+        const auto& Id=Part.Buffers.ProcIndexBuffer;
+        static const TSet<FString> Soft={TEXT("dkgrass"),TEXT("dkearth"),TEXT("dkfilth"),TEXT("dkrubble"),TEXT("dgravel"),TEXT("dksand")};
+        const bool Firm=!Soft.Contains(Part.Surface);
         for (int32 I=0;I+2<Id.Num();I+=3)
         {
             const FVector A=V[Id[I]].Position,B=V[Id[I+1]].Position,C=V[Id[I+2]].Position;
@@ -635,11 +638,25 @@ void ADniproDistrict::MapGround(FDniproTile& Tile)
                 const double L2=((C.Y-A.Y)*(PX-C.X)+(A.X-C.X)*(PY-C.Y))/Det;
                 const double L3=1.-L1-L2;
                 if (L1<-.001 || L2<-.001 || L3<-.001) continue;
-                float& H=Tile.Ground[X+Y*Side];
-                H=FMath::Max(H,float(L1*A.Z+L2*B.Z+L3*C.Z));
+                float& H=Out.Ground[X+Y*Side];
+                const float Z=float(L1*A.Z+L2*B.Z+L3*C.Z);
+                if (Z<H) continue;
+                H=Z;
+                Out.Hard[X+Y*Side]=Firm;
             }
         }
     }
+}
+
+bool ADniproDistrict::HardAt(const FVector2D& Point) const
+{
+    using namespace Nineties;
+    const int32 Index=TileAt(Point);
+    if (Index==INDEX_NONE || Tiles[Index].Hard.Num()!=Side*Side) return false;
+    const FVector2D Local=Point-(Tiles[Index].Center-FVector2D(TileHalf,TileHalf));
+    const int32 CX=FMath::Clamp(FMath::FloorToInt32(Local.X/Cell),0,Side-1);
+    const int32 CY=FMath::Clamp(FMath::FloorToInt32(Local.Y/Cell),0,Side-1);
+    return Tiles[Index].Hard[CX+CY*Side];
 }
 
 float ADniproDistrict::GroundAt(const FVector2D& Point) const
@@ -654,10 +671,9 @@ float ADniproDistrict::GroundAt(const FVector2D& Point) const
     return H<-1.e5f?0.f:H;
 }
 
-UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
+void ADniproDistrict::Litter(FDniproTile& Tile,FDniproStock& Out)
 {
     using namespace Nineties;
-    if (Tile.Ground.Num()!=Side*Side) MapGround(Tile);
     TArray<FDniproPart> Parts;
     Parts.SetNum(2);
     Parts[0].Surface=TEXT("white");
@@ -669,8 +685,7 @@ UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
         P.Buffers.SectionLocalBox.Init();
     }
     FOut O(Parts[0].Buffers),Dirt(Parts[1].Buffers);
-    TMap<UStaticMesh*,FDniproScanSet> Batch;
-    ScanBatch=&Batch;
+    ScanBatch=&Out.Batch;
     Nineties::Scanner=this;
     {
         // Beds and weed patches the world data places.
@@ -682,8 +697,6 @@ UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
     {
         ScanBatch=nullptr;
         Nineties::Scanner=nullptr;
-        DropScans(Tile);
-        SpawnScans(Tile,Batch);
     };
     const int32 Index=Tiles.IndexOfByPredicate([&](const FDniproTile& T){return &T==&Tile;});
     FRandomStream R(9173+Index*131);
@@ -724,14 +737,16 @@ UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
             const double Length=(E-A).Size();
             if (Length<50.) continue;
             const FVector2D Along=(E-A)/Length;
-            FVector2D Out(-Along.Y,Along.X);
-            if (FVector2D::DotProduct(Out,(A+E)*.5-Mid)<0.) Out=-Out;
+            FVector2D Away(-Along.Y,Along.X);
+            if (FVector2D::DotProduct(Away,(A+E)*.5-Mid)<0.) Away=-Away;
             for (double S=R.FRandRange(0.f,50.f);S<Length;S+=R.FRandRange(30.f,75.f))
             {
-                const FVector2D P=A+Along*S+Out*R.FRandRange(18.f,95.f);
+                const FVector2D P=A+Along*S+Away*R.FRandRange(18.f,95.f);
                 const FVector At(P.X,P.Y,Ground(P));
+                // Beside a kiosk the height map may answer with its roof.
+                if (At.Z>25.) continue;
                 if (R.FRand()<.75f) Litter1(O,Dirt,At,Pick(R,WallFoot,10),R);
-                if (R.FRand()<.35f) Weeds(O,At+FVector(Out.X,Out.Y,0.)*20.,R.FRandRange(35.f,120.f),R);
+                if (R.FRand()<.35f) Weeds(O,At+FVector(Away.X,Away.Y,0.)*20.,R.FRandRange(35.f,120.f),R);
             }
         }
     }
@@ -746,15 +761,22 @@ UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
         for (const auto& Poly:Bare) if (!Blocked && Nineties::Inside(Poly,P)) Blocked=true;
         if (Blocked) continue;
         const float Roll=R.FRand();
+        // Nothing grows through sound paving, and no bare earth lies on it.
+        if (Roll<.62f && HardAt(P)) continue;
         if (Roll<.42f) { Weeds(O,FVector(P.X,P.Y,Z),R.FRandRange(30.f,130.f),R); continue; }
         if (Roll<.445f) { Rubble(O,FVector(P.X,P.Y,Z),R); continue; }
         if (Roll<.62f)
         {
             const double Radius=R.FRandRange(60.f,190.f);
-            const int32 N=11;
+            const int32 N=40;
             const FVector C(P.X,P.Y,Z+.6);
             double Rim[N];
-            for (int32 I=0;I<N;++I) Rim[I]=Radius*R.FRandRange(.5f,1.2f);
+            const double Phase[]={R.FRandRange(0.f,6.28f),R.FRandRange(0.f,6.28f),R.FRandRange(0.f,6.28f),R.FRandRange(0.f,6.28f)};
+            for (int32 I=0;I<N;++I)
+            {
+                const double A=2.*PI*I/N;
+                Rim[I]=Radius*(.82+.2*std::sin(2.*A+Phase[0])+.12*std::sin(3.*A+Phase[1])+.07*std::sin(7.*A+Phase[2])+.05*std::sin(13.*A+Phase[3]));
+            }
             for (int32 I=0;I<N;++I)
             {
                 const double A0=2.*PI*I/N,A1=2.*PI*(I+1)/N;
@@ -770,15 +792,29 @@ UProceduralMeshComponent* ADniproDistrict::Litter(FDniproTile& Tile)
             FRandomStream Own(Site.Seed*29+3);
             Dump(O,Dirt,Site,Ground(Site.At),Own);
         }
-    if (Parts[1].Buffers.ProcVertexBuffer.IsEmpty()) Parts.Pop();
-    if (Parts[0].Buffers.ProcVertexBuffer.IsEmpty()) return nullptr;
-    auto* Mesh=Build(Parts);
-    if (Mesh)
+    // Pieces small enough to go up in a frame each. Every triangle has its own
+    // three vertices here, in order.
+    constexpr int32 Piece=3*16000;
+    for (const auto& P:Parts)
     {
-        Mesh->SetCullDistance(26000.f);
-        Mesh->bAffectDistanceFieldLighting=false;
+        const auto& V=P.Buffers.ProcVertexBuffer;
+        for (int32 At=0;At<V.Num();At+=Piece)
+        {
+            auto& Cut=Out.Parts.AddDefaulted_GetRef();
+            Cut.Surface=P.Surface;
+            auto& B=Cut.Buffers;
+            B.bEnableCollision=false;
+            B.bSectionVisible=true;
+            B.SectionLocalBox.Init();
+            B.ProcVertexBuffer.Append(V.GetData()+At,FMath::Min(Piece,V.Num()-At));
+            B.ProcIndexBuffer.Reserve(B.ProcVertexBuffer.Num());
+            for (int32 I=0;I<B.ProcVertexBuffer.Num();++I)
+            {
+                B.ProcIndexBuffer.Add(I);
+                B.SectionLocalBox+=B.ProcVertexBuffer[I].Position;
+            }
+        }
     }
-    return Mesh;
 }
 
 // Scanned props for a yard, a garage door, a gate, a stall or a kiosk. Each

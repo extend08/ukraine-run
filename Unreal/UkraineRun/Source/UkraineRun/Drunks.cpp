@@ -73,7 +73,8 @@ bool ADniproPawn::PrepareDrunks(const TArray<FVector>& Human)
         if (N.Parts.Num()!=N.Pivots.Num()) return false;
         N.Scale=.95+.012*((I*5)%7);
         N.Rate=1.+.17*I;
-        for (auto* Part:N.Parts) { Part->SetWorldScale3D(FVector(N.Scale)); Part->SetVisibility(false); }
+        for (auto* Part:N.Parts) Part->SetWorldScale3D(FVector(N.Scale));
+        StreetLife::Show(N,false);
         Bottles.Add(MakeBottle(City,City->Surface(TEXT("white"))));
         DrunkSite.Add(INDEX_NONE);
         DrunkKind.Add(Absent);

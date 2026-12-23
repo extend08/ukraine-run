@@ -50,6 +50,9 @@ public:
     // WorldOrigin is the midpoint of the rear contacts on the road.
     void TireTrail(FVector WorldOrigin, FVector VelocityCms, float LooseSurface01,
                    bool bScooter, float DeltaSeconds, FVector ForwardHint = FVector::ZeroVector);
+    // A tyre that slides (Slip 0..1): smoke and a dark streak on hard ground,
+    // earth thrown up on soft. Contact is on the road under wheel Wheel (0..3).
+    void TyreSmoke(FVector Contact,FVector Velocity,float Slip,float Loose,float DeltaSeconds,int32 Wheel);
     virtual void TickComponent(float DeltaTime, ELevelTick TickType,
                                FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -63,6 +66,8 @@ private:
     TArray<TObjectPtr<UProceduralMeshComponent>> Layers;
     UPROPERTY(Transient)
     TArray<TObjectPtr<UPointLightComponent>> Lights;
+    UPROPERTY(Transient)
+    TObjectPtr<UProceduralMeshComponent> Streaks;
     UPROPERTY(Transient)
     TObjectPtr<USoundAttenuation> Falloff;
     UPROPERTY(Transient)

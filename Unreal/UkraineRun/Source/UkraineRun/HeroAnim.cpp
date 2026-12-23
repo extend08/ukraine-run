@@ -146,6 +146,12 @@ void FDniproHeroProxy::Update(float DeltaSeconds)
     WAim+=((Gait.Aim?1.:0.)-WAim)*Ease(14,Dt);
     WCrouch+=((Gait.Crouch?1.:0.)-WCrouch)*Ease(6,Dt);
     WTalk+=((Gait.Talk && Gait.Speed<.3f?1.:0.)-WTalk)*Ease(2.5,Dt);
+    const bool Stands=!Gait.Air && !Gait.Down && Gait.Seated<.5f;
+    for (int32 I=0;I<2;++I)
+        FloorZ[I]+=((Stands?FMath::Clamp(double(Gait.Floor[I]),-30.,30.):0.)-FloorZ[I])*Ease(17,Dt);
+    // The torso follows the car's pushes with a little lag.
+    Sway+=(Gait.Sway-Sway)*Ease(7,Dt);
+    Tilt+=(double(Gait.Tilt)-Tilt)*Ease(12,Dt);
 
     const int32 Style=FMath::Clamp(Gait.Style,0,1);
     Set=Clips->Styles[Style].Valid()?&Clips->Styles[Style]:Clips->Styles[0].Valid()?&Clips->Styles[0]:nullptr;
@@ -164,9 +170,11 @@ void FDniproHeroProxy::Update(float DeltaSeconds)
         if (!Gait.Air && Speed>.05) Phase=std::fmod(Phase+Speed*Dt/FMath::Max(.3,Stride),1.);
     }
 
+    UpdateFace(Dt);
     if (Gait.Look)
     {
-        const FVector Local=Owner.InverseTransformPosition(Gait.LookAt);
+        // From the eyes, not from the feet.
+        const FVector Local=Owner.InverseTransformPosition(Gait.LookAt)-FVector(0.,0.,FMath::Lerp(166.,128.,WSeat));
         if (!Local.IsNearlyZero()) LookLocal=FMath::Lerp(LookLocal,Local.GetSafeNormal(),float(Ease(6,Dt)));
     }
 }
@@ -501,10 +509,10 @@ bool FDniproHeroProxy::Evaluate(FPoseContext& Output)
             Played(Clips->PistolIdle,IdleTime,true);
             if (WAim>.003)
             {
-                FPoseContext Sights(this),Tilt(this);
+                FPoseContext Sights(this),Slant(this);
                 Sample(Clips->AimMid,0.,Sights);
-                Sample(Gait.AimPitch>0.f?Clips->AimUp:Clips->AimDown,0.,Tilt);
-                Layer(Sights,Tilt,FMath::Min(1.f,FMath::Abs(Gait.AimPitch)),true);
+                Sample(Gait.AimPitch>0.f?Clips->AimUp:Clips->AimDown,0.,Slant);
+                Layer(Sights,Slant,FMath::Min(1.f,FMath::Abs(Gait.AimPitch)),true);
                 Layer(Step,Sights,WAim,true);
             }
             Layer(Base,Step,WArms,false,false);
@@ -557,7 +565,9 @@ bool FDniproHeroProxy::Evaluate(FPoseContext& Output)
         Blend(Mix,Mix,0.,Base);
         Reach(Base,WSeat);
     }
-    Turn(Base,WLook*(1.-WDown)*(1.-WSeat*.5));
+    Plant(Base,(1.-WSeat)*(1.-WDown)*(1.-FMath::Min(1.,WJump+WFall)));
+    Turn(Base,WLook*(1.-WDown)*(1.-WSeat*.35));
+    Face(Base);
     Guard(Base);
     Blend(Base,Base,0.,Output);
     return true;
@@ -614,6 +624,133 @@ void FDniproHeroProxy::Aim(FPoseContext& Pose,double Weight) const
         Space.SetComponentSpaceTransform(Bone,T);
     }
     FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Space),Pose.Pose);
+}
+
+// Feet on uneven ground: the hips drop to the lower foot and each leg bends
+// so its ankle keeps the height the stride gives it over the ground there.
+void FDniproHeroProxy::Plant(FPoseContext& Pose,double Weight) const
+{
+    if (Weight<=.003 || (FMath::Abs(FloorZ[0])<.5 && FMath::Abs(FloorZ[1])<.5)) return;
+    const FBoneContainer& Bones=Pose.Pose.GetBoneContainer();
+    auto Find=[&](const TCHAR* Name)
+    {
+        const int32 Mesh=Bones.GetPoseBoneIndexForBoneName(FName(Name));
+        return Mesh==INDEX_NONE?FCompactPoseBoneIndex(INDEX_NONE):Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Mesh));
+    };
+    const TCHAR* Names[2][3]={{TEXT("thigh_l"),TEXT("calf_l"),TEXT("foot_l")},{TEXT("thigh_r"),TEXT("calf_r"),TEXT("foot_r")}};
+    const FCompactPoseBoneIndex Hips=Find(TEXT("pelvis"));
+    if (Hips==INDEX_NONE) return;
+    FCSPose<FCompactPose> Was,Space;
+    Was.InitPose(Pose.Pose);
+    Space.InitPose(Pose.Pose);
+    FTransform Root=Was.GetComponentSpaceTransform(Hips);
+    Root.AddToTranslation(FVector(0.,0.,FMath::Min(0.,FMath::Min(FloorZ[0],FloorZ[1]))*Weight));
+    Space.SetComponentSpaceTransform(Hips,Root);
+    for (int32 Side=0;Side<2;++Side)
+    {
+        const FCompactPoseBoneIndex A=Find(Names[Side][0]),B=Find(Names[Side][1]),C=Find(Names[Side][2]);
+        if (A==INDEX_NONE || B==INDEX_NONE || C==INDEX_NONE) continue;
+        FTransform TA=Space.GetComponentSpaceTransform(A),TB=Space.GetComponentSpaceTransform(B),
+                   TC=Space.GetComponentSpaceTransform(C);
+        const FTransform Foot=Was.GetComponentSpaceTransform(C);
+        const FVector Goal=Foot.GetLocation()+FVector(0.,0.,FloorZ[Side]*Weight);
+        // The knee keeps bending the way the stride bends it.
+        const FVector Mid=(TA.GetLocation()+TC.GetLocation())*.5;
+        const FVector Pole=TB.GetLocation()+(TB.GetLocation()-Mid)*3.+FVector(0.,14.,0.);
+        AnimationCore::SolveTwoBoneIK(TA,TB,TC,Pole,Goal,false,1.,1.);
+        TC.SetRotation(Foot.GetRotation());
+        Space.SetComponentSpaceTransform(A,TA);
+        Space.SetComponentSpaceTransform(B,TB);
+        Space.SetComponentSpaceTransform(C,TC);
+    }
+    FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Space),Pose.Pose);
+}
+
+double FDniproHeroProxy::Chance()
+{
+    // xorshift, seeded by the body's own tempo so no two blink together.
+    if (!Seed) Seed=GetTypeHash(Gait.Rate)*2654435761u^PointerHash(this)|1u;
+    Seed^=Seed<<13;
+    Seed^=Seed>>17;
+    Seed^=Seed<<5;
+    return Seed/4294967296.;
+}
+
+void FDniproHeroProxy::UpdateFace(double Dt)
+{
+    const bool Out=Gait.Shut;
+    WShut+=((Out?1.:0.)-WShut)*Ease(9,Dt);
+    WPain+=((!Out && ((Gait.Hit>=0.f && Gait.Hit<.7f) || Gait.Crouch || Gait.Down)?1.:0.)-WPain)*Ease(11,Dt);
+    BlinkTime+=Dt;
+    NextBlink-=Dt;
+    if (NextBlink<=0.)
+    {
+        BlinkTime=0;
+        // Every two to six seconds, now and then twice in a row.
+        NextBlink=Chance()<.14?.32:2.+4.2*Chance();
+    }
+    NextGlance-=Dt;
+    if (NextGlance<=0.)
+    {
+        const bool Wide=Chance()<.3;
+        Glance=FVector2D((Chance()-.5)*(Wide?.62:.2),(Chance()-.47)*(Wide?.24:.09));
+        NextGlance=.35+2.6*Chance();
+        if (Wide && Chance()<.5) NextBlink=FMath::Min(NextBlink,.05);
+    }
+    // With something to look at the eyes get there first and hand it over to
+    // the neck as it catches up.
+    FVector2D Goal=Glance;
+    if (Gait.Look)
+    {
+        const FVector To=Owner.InverseTransformPosition(Gait.LookAt)-FVector(0.,0.,FMath::Lerp(166.,128.,WSeat));
+        const double Neck=WLook*(1.-WSeat*.35);
+        const double Yaw=std::atan2(-To.X,To.Y)-FMath::Clamp(std::atan2(-LookLocal.X,LookLocal.Y),-1.22,1.22)*Neck;
+        const double Pitch=std::atan2(To.Z,FVector2D(To.X,To.Y).Size())-
+            FMath::Clamp(std::atan2(LookLocal.Z,FVector2D(LookLocal.X,LookLocal.Y).Size()),-.35,.35)*Neck;
+        Goal=FVector2D(FMath::Clamp(Yaw,-.6,.6),FMath::Clamp(Pitch,-.35,.3))+Glance*.18;
+    }
+    Eyes+=(Goal-Eyes)*Ease(38,Dt);
+    // Syllables: the jaw opens and shuts four to seven times a second, with pauses.
+    NextSound-=Dt;
+    if (NextSound<=0.)
+    {
+        SpeechGoal=SpeechGoal>.12?.04*Chance():Chance()<.16?0.:.2+.5*Chance();
+        NextSound=SpeechGoal>0.?.07+.09*Chance():.3+.6*Chance();
+    }
+    Speech+=(SpeechGoal-Speech)*Ease(26,Dt);
+}
+
+void FDniproHeroProxy::Face(FPoseContext& Pose) const
+{
+    auto Put=[&Pose](const FName& Name,double Value)
+    {
+        if (Value>.002) Pose.Curve.Set(Name,float(FMath::Min(1.,Value)));
+    };
+    auto Both=[&Put](const FName (&Names)[2],double Value) { Put(Names[0],Value); Put(Names[1],Value); };
+#define DNIPRO_PAIR(Name) static const FName Name[2]={TEXT("CTRL_expressions_" #Name "L"),TEXT("CTRL_expressions_" #Name "R")}
+    DNIPRO_PAIR(eyeBlink); DNIPRO_PAIR(eyeLookLeft); DNIPRO_PAIR(eyeLookRight); DNIPRO_PAIR(eyeLookUp); DNIPRO_PAIR(eyeLookDown);
+    DNIPRO_PAIR(eyeSquintInner); DNIPRO_PAIR(browDown); DNIPRO_PAIR(browRaiseIn); DNIPRO_PAIR(mouthStretch); DNIPRO_PAIR(mouthCornerPull);
+#undef DNIPRO_PAIR
+    static const FName Jaw(TEXT("CTRL_expressions_jawOpen"));
+    // Shut in 70 ms, open again in 130.
+    const double Blink=BlinkTime<.07?BlinkTime/.07:FMath::Max(0.,1.-(BlinkTime-.09)/.13);
+    const double Awake=1.-WShut;
+    Both(eyeBlink,FMath::Max(WShut,FMath::Max(Blink*Awake,.55*WPain)));
+    const double Side=Eyes.X/.72*Awake,Up=Eyes.Y/.6*Awake;
+    Both(eyeLookRight,Side);
+    Both(eyeLookLeft,-Side);
+    Both(eyeLookUp,Up);
+    Both(eyeLookDown,-Up);
+    const double Effort=FMath::Clamp((double(Gait.Speed)-3.2)/3.5,0.,1.)*(1.-WSeat);
+    // Summer glare, effort and pain narrow the eyes.
+    Both(eyeSquintInner,Awake*FMath::Max(.04+.24*Effort,.7*WPain));
+    Both(browDown,Awake*FMath::Max(.2*Effort,.75*WPain));
+    // At rest a face is never quite blank: a hint of raised brows and a softer mouth.
+    const double Calm=Awake*(1.-Effort)*(1.-WPain);
+    Both(browRaiseIn,FMath::Max(.14*Calm,Awake*WTalk*.35*Speech));
+    Both(mouthStretch,.5*WPain);
+    Both(mouthCornerPull,FMath::Max(.11*Calm,Awake*WTalk*.16));
+    Put(Jaw,FMath::Max(.12*WShut,FMath::Max(.55*WTalk*Speech,FMath::Max(.24*WPain,Effort*(.13+.05*std::sin(IdleTime*9.))))));
 }
 
 // A pose with a NaN in it would hand the renderer endless bounds: fall back
@@ -678,6 +815,18 @@ void FDniproHeroProxy::Reach(FPoseContext& Pose,double Weight) const
         Space.SetComponentSpaceTransform(B,TB);
         Space.SetComponentSpaceTransform(C,TC);
     };
+    // The torso first, for the arms start from it; the head stays level.
+    auto Bend=[&](const TCHAR* Name,double Ahead,double Aside)
+    {
+        const FCompactPoseBoneIndex Bone=Find(Name);
+        if (Bone==INDEX_NONE) return;
+        FTransform T=Space.GetComponentSpaceTransform(Bone);
+        T.SetRotation(FQuat(FVector::XAxisVector,-Ahead*Weight)*FQuat(FVector::YAxisVector,-Aside*Weight)*T.GetRotation());
+        Space.SetComponentSpaceTransform(Bone,T);
+    };
+    for (const TCHAR* Name:{TEXT("spine_01"),TEXT("spine_02"),TEXT("spine_03")}) Bend(Name,Sway.X/3.,Sway.Y/3.);
+    Bend(TEXT("neck_01"),-Sway.X*.35,-(Sway.Y+Tilt)*.3);
+    Bend(TEXT("head"),-Sway.X*.35,-(Sway.Y+Tilt)*.35);
     for (int32 Side=0;Side<2;++Side)
     {
         const FString S=Side?TEXT("r"):TEXT("l");
@@ -704,7 +853,7 @@ void FDniproHeroProxy::Turn(FPoseContext& Pose,double Weight) const
         const FCompactPoseBoneIndex Index=Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(Mesh));
         if (Index==INDEX_NONE) return;
         FTransform T=Space.GetComponentSpaceTransform(Index);
-        const FQuat Q=FQuat(FVector::ZAxisVector,Yaw*Share*Weight)*FQuat(FVector::XAxisVector,-Pitch*Share*Weight);
+        const FQuat Q=FQuat(FVector::ZAxisVector,Yaw*Share*Weight)*FQuat(FVector::XAxisVector,Pitch*Share*Weight);
         T.SetRotation(Q*T.GetRotation());
         Space.SetComponentSpaceTransform(Index,T);
     };

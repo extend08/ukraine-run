@@ -136,8 +136,10 @@ Camera course(int hz, bool car)
 
 void parity(bool car)
 {
-    // Reference run at 90 Hz with an unobstructed course,
-    // origin and heading zero, Honda Tact and the 4.13 m VAZ 2105 profile.
+    // Reference run at 90 Hz with an unobstructed course, origin and heading
+    // zero, Honda Tact and the 4.13 m rear-wheel drive Zhiguli. The figures
+    // are this model's own: they change only when the handling is changed on
+    // purpose.
     DriveSim s;
     s.car = car;
     s.reset(0, 0, 0);
@@ -145,10 +147,83 @@ void parity(bool car)
     advance(s, 45, right);
     advance(s, 18, left);
     advance(s, 27);
-    assert(std::abs(s.x - (car ? 3.09016851215709 : 3.2792842483440747)) < 1.e-8);
-    assert(std::abs(s.y - (car ? 20.352476976500995 : 18.993564478399012)) < 1.e-8);
-    assert(std::abs(s.yaw - (car ? .35069087121475223 : .420252910563511)) < 1.e-8);
-    assert(std::abs(s.speed - (car ? 12.803263930251436 : 10.994977780344064)) < 1.e-8);
+    assert(std::abs(s.x - (car ? 1.9759013274186996 : 2.1578041980690776)) < 1.e-8);
+    assert(std::abs(s.y - (car ? 18.993862577530265 : 19.381947545438265)) < 1.e-8);
+    assert(std::abs(s.yaw - (car ? .25754457374635858 : .26051880604095756)) < 1.e-8);
+    assert(std::abs(s.speed - (car ? 11.252248524740278 : 10.994977780344064)) < 1.e-8);
+}
+
+// How the vehicles feel: figures a driver would notice, for cars pulled by
+// the front wheels, pushed by the rear ones and driven by all four.
+void dynamics()
+{
+    const auto slip = [](const DriveSim& s) { return std::abs(std::atan2(s.slide, std::abs(s.speed) + .01)); };
+    for (int drive = 0; drive < 3; ++drive)
+    {
+        const auto at = [drive](double metres)
+        {
+            DriveSim s;
+            s.car = true;
+            s.drivetrain = drive;
+            s.reset(0, 0, 0);
+            s.speed = metres;
+            return s;
+        };
+        // From 72 km/h it stops within 20-30 m and stays straight.
+        DriveSim s = at(20);
+        while (s.speed > 0) advance(s, 1, reverse);
+        assert(s.y > 18 && s.y < 30 && std::abs(s.x) < .01 && std::abs(s.yaw) < .001);
+        // The gearbox works its way up and the revs stay under the red line.
+        s = at(0);
+        advance(s, 90 * 8, gas);
+        assert(s.gear == 4 && s.speed > 20 && s.rpm < 6100);
+        // At full lock the tyres hold about one g, the nose stays with the turn.
+        s = at(18);
+        double most = 0, side = 0;
+        for (int i = 0; i < 270; ++i)
+        {
+            advance(s, 1, {s.speed < 18 ? .6 : 0., 1});
+            most = (std::max)(most, slip(s));
+            side = (std::max)(side, s.sway);
+        }
+        assert(side > 7 && side < 11.5 && most < .35 && s.yaw != 0);
+        // The hand brake brings the tail round; the car catches itself after.
+        s = at(15);
+        most = 0;
+        for (int i = 0; i < 80; ++i) { advance(s, 1, {0, 1, true}); most = (std::max)(most, slip(s)); }
+        assert(most > .35 && most < 1.3 && s.skid[1] > .8 && s.yaw > .5);
+        advance(s, 270, gas);
+        assert(slip(s) < .03 && std::abs(s.spin) < .03 && s.speed > 8);
+        // Grass holds worse than asphalt.
+        DriveSim dry = at(20), wet = at(20);
+        wet.grip = .6;
+        advance(dry, 90, {0, 1});
+        advance(wet, 90, {0, 1});
+        assert(wet.yaw < dry.yaw * .85);
+        // The same drive at any frame rate.
+        double x[3], y[3];
+        int n = 0;
+        for (const int hz : {30, 60, 120})
+        {
+            s = at(0);
+            for (int i = 0; i < hz * 5; ++i)
+            {
+                const double t = double(i) / hz;
+                s.step(1. / hz, {1, t > 2 && t < 3 ? 1. : t > 4 && t < 4.5 ? -1. : 0.}, clearPath);
+            }
+            x[n] = s.x;
+            y[n++] = s.y;
+        }
+        assert(std::hypot(x[0] - x[2], y[0] - y[2]) < 1.8 && std::hypot(x[1] - x[2], y[1] - y[2]) < .8);
+    }
+    // The scooter leans into the turn as far as the speed and the bend ask.
+    DriveSim s;
+    s.reset(0, 0, 0);
+    s.speed = 11;
+    advance(s, 90, {.4, 1});
+    assert(s.lean > .35 && s.lean < .75 && std::abs(s.lean - std::atan(s.speed * s.spin / 9.81)) < .03);
+    advance(s, 90, gas);
+    assert(std::abs(s.lean) < .01);
 }
 
 void collision()
@@ -285,6 +360,7 @@ int main(int argc, char** argv)
 {
     walking();
     collision();
+    dynamics();
     for (const bool car : {false, true})
     {
         parity(car);

@@ -263,8 +263,9 @@ def asphalt(m,f):
     for a,b in pairwise(pts+pts[:1]):
         m.tri((152,144,137),f(0,0,.092),f(*a,.092),f(*b,.092),'dkcourt',
               ((.5,.5),(.5+a[0]*.37,.5+a[1]*.37),(.5+b[0]*.37,.5+b[1]*.37)))
-        m.quad((175,164,138),f(*a,.093),f(a[0]*1.08,a[1]*1.08,.091),
-               f(b[0]*1.08,b[1]*1.08,.091),f(*b,.093),'dgravel')
+        # The seam is sealed with bitumen, a finger wide.
+        m.quad((74,70,66),f(*a,.093),f(a[0]*1.035,a[1]*1.035,.091),
+               f(b[0]*1.035,b[1]*1.035,.091),f(*b,.093),'dkcourt')
 
 
 def curb(m,f):

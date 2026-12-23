@@ -230,6 +230,21 @@ struct FBatch
     }
 };
 
+// Rubber left on the road: a ring of short quads, one strip for each wheel.
+struct FStreaks
+{
+    static constexpr int32 Max=900;
+    TArray<FVector> Positions,Normals;
+    TArray<FVector2D> UV;
+    TArray<FColor> Colors;
+    TArray<FProcMeshTangent> Tangents;
+    FVector Left[4],Right[4],At[4];
+    float Alpha[4]={},Run[4]={};
+    double Seen[4]={-9.,-9.,-9.,-9.};
+    int32 Next=0;
+    bool Dirty=false,Built=false;
+};
+
 struct FFlash
 {
     float Time = 0;
@@ -251,6 +266,8 @@ struct FDniproFXPool
     TArray<int16> Samples;
     DniproEffects::FBatch Buffers[3];
     DniproEffects::FFlash Flash[DniproEffects::FlashCount];
+    DniproEffects::FStreaks Rubber;
+    float TyreBudget = 0;
     int32 NextLight = 0;
     float DustBudget = 0, StoneBudget = 0, AudioDelay = 0, IdleDelay = 0, PlumeDelay = 0;
     float Clock = 0, LeafBudget = 0, GritBudget = 0, SmokeBudget = 0;
@@ -400,6 +417,18 @@ void UArcadeFX::BeginPlay()
         Light->RegisterComponent();
         Lights.Add(Light);
     }
+    if (auto* Tread=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Dnipro/M_Tread.M_Tread"),nullptr,LOAD_Quiet|LOAD_NoWarn))
+    {
+        Streaks=NewObject<UProceduralMeshComponent>(GetOwner(),NAME_None,RF_Transient);
+        Streaks->SetupAttachment(GetOwner()->GetRootComponent());
+        Streaks->SetAbsolute(true,true,true);
+        Streaks->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Streaks->SetGenerateOverlapEvents(false);
+        Streaks->SetCanEverAffectNavigation(false);
+        Streaks->SetCastShadow(false);
+        Streaks->SetMaterial(0,Tread);
+        Streaks->RegisterComponent();
+    }
     Falloff = NewObject<USoundAttenuation>(this);
     Falloff->Attenuation.bAttenuate = true;
     Falloff->Attenuation.bSpatialize = true;
@@ -431,6 +460,8 @@ void UArcadeFX::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     for (auto& Light : Lights) if (IsValid(Light.Get())) Light->DestroyComponent();
     for (auto& Mesh : Layers) if (IsValid(Mesh.Get())) Mesh->DestroyComponent();
+    if (IsValid(Streaks.Get())) Streaks->DestroyComponent();
+    Streaks = nullptr;
     Layers.Reset();
     Lights.Reset();
     Falloff = nullptr;
@@ -440,14 +471,88 @@ void UArcadeFX::EndPlay(const EEndPlayReason::Type EndPlayReason)
     Super::EndPlay(EndPlayReason);
 }
 
+void UArcadeFX::TyreSmoke(FVector Contact,FVector Velocity,float Slip,float Loose,float DeltaSeconds,int32 Wheel)
+{
+    if (!Pool || DeltaSeconds<=0.f || Wheel<0 || Wheel>3) return;
+    auto& FX=*Pool;
+    Velocity.Z=0.;
+    const float Speed=float(Velocity.Size());
+    if (Speed<120.f) return;
+    Slip=DniproEffects::Unit(Slip);
+    Loose=DniproEffects::Unit(Loose);
+    const float Hard=1.f-DniproEffects::Smooth((Loose-.15f)*2.6f);
+    const FVector Way=Velocity/Speed,Side(-Way.Y,Way.X,0.);
+    const float Travel=Speed*FMath::Min(DeltaSeconds,.08f);
+    FX.TyreBudget+=Travel*Slip*(.026f+.006f*Loose);
+    while (FX.TyreBudget>=1.f)
+    {
+        FX.TyreBudget-=1.f;
+        const FVector Where=Contact-Way*FX.Rand(0.f,Travel)+Side*FX.Rand(-9.f,9.f)+FVector(0.,0.,FX.Rand(9.f,20.f));
+        const FVector Wind=Velocity*FX.Rand(.06f,.2f)+Side*FX.Rand(-70.f,70.f)+DniproEffects::Breeze(Where,FX.Clock)
+            +FVector(0.,0.,FX.Rand(24.f,75.f));
+        const float Grey=FX.Rand(.62f,.8f),Earth=FX.Rand(.38f,.55f);
+        const FLinearColor Tint=FMath::Lerp(FLinearColor(Earth,Earth*.74f,Earth*.47f),FLinearColor(Grey,Grey,Grey*1.02f),Hard);
+        FX.Sprite(FX.Random.RandRange(0,7),Where,Wind,
+            FLinearColor(Tint.R,Tint.G,Tint.B,FMath::Lerp(.30f,.34f,Hard)*(.45f+.55f*Slip)),
+            FX.Rand(38.f,74.f),FX.Rand(1.1f,2.3f),1.5f,16.f,0,true);
+        if (Loose>.4f)
+            FX.Chip(Where,-Way*FX.Rand(40.f,240.f)+Side*FX.Rand(-190.f,190.f)+FVector(0.,0.,FX.Rand(90.f,260.f)),
+                float(Contact.Z),FX.Rand(.7f,2.2f),FX.Rand(.5f,1.1f),true);
+    }
+    // The streak on the road.
+    auto& Mark=FX.Rubber;
+    const double Now=GetWorld()->GetTimeSeconds();
+    if (Hard<.35f || !Streaks) { Mark.Seen[Wheel]=-9.; return; }
+    const FVector Centre=Contact+FVector(0.,0.,1.1);
+    const FVector L=Centre-Side*7.5,R=Centre+Side*7.5;
+    const float Alpha=.72f*Hard*DniproEffects::Smooth((Slip-.3f)*2.f);
+    const double Step=FVector::Dist2D(Centre,Mark.At[Wheel]);
+    if (Now-Mark.Seen[Wheel]>.25 || Step>260.)
+    {
+        Mark.Left[Wheel]=L; Mark.Right[Wheel]=R; Mark.At[Wheel]=Centre;
+        Mark.Alpha[Wheel]=0.f;
+        Mark.Seen[Wheel]=Now;
+        return;
+    }
+    Mark.Seen[Wheel]=Now;
+    if (Step<22.) return;
+    if (Mark.Positions.IsEmpty())
+    {
+        const int32 N=DniproEffects::FStreaks::Max*4;
+        Mark.Positions.Init(Centre,N);
+        Mark.Normals.Init(FVector::UpVector,N);
+        Mark.UV.Init(FVector2D::ZeroVector,N);
+        Mark.Colors.Init(FColor(0,0,0,0),N);
+        Mark.Tangents.Init(FProcMeshTangent(1.f,0.f,0.f),N);
+    }
+    const int32 I=4*Mark.Next;
+    Mark.Next=(Mark.Next+1)%DniproEffects::FStreaks::Max;
+    const FVector Quad[]={Mark.Left[Wheel],Mark.Right[Wheel],R,L};
+    const float Edge[]={Mark.Alpha[Wheel],Mark.Alpha[Wheel],Alpha,Alpha};
+    const float V0=Mark.Run[Wheel],V1=V0+float(Step*.01);
+    const FVector2D Tex[]={{0.,V0},{1.,V0},{1.,V1},{0.,V1}};
+    for (int32 K=0;K<4;++K)
+    {
+        Mark.Positions[I+K]=Quad[K];
+        Mark.UV[I+K]=Tex[K];
+        Mark.Colors[I+K]=FColor(255,255,255,uint8(255.f*Edge[K]));
+    }
+    Mark.Left[Wheel]=L; Mark.Right[Wheel]=R; Mark.At[Wheel]=Centre;
+    Mark.Alpha[Wheel]=Alpha;
+    Mark.Run[Wheel]=V1>400.f?0.f:V1;
+    Mark.Dirty=true;
+}
+
 void UArcadeFX::Footfall(FVector Foot,FVector Velocity,float Loose,float Strength)
 {
     if (!Pool) return;
     auto& FX=*Pool;
     Loose=DniproEffects::Unit(Loose);
     Strength=FMath::Clamp(Strength,0.f,1.f);
-    if (Loose>.3f && Strength>.25f) Spawn(DniproNiagara::Footstep,Foot,Velocity.Rotation(),.45f+.4f*Strength);
-    const int32 Count=FMath::RoundToInt((.4f+2.6f*Loose)*(.5f+1.5f*Strength));
+    // Feet raise dust from earth and sand; asphalt and paving stay clean.
+    if (Loose<.2f) return;
+    if (Loose>.45f && Strength>.4f) Spawn(DniproNiagara::Footstep,Foot,Velocity.Rotation(),.28f+.26f*Strength);
+    const int32 Count=FMath::RoundToInt(2.2f*Loose*(.4f+1.3f*Strength));
     Velocity.Z=0;
     for (int32 I=0;I<Count;++I)
     {
@@ -456,8 +561,8 @@ void UArcadeFX::Footfall(FVector Foot,FVector Velocity,float Loose,float Strengt
             +DniproEffects::Breeze(Where,FX.Clock);
         const float Color=FX.Rand(.42f,.58f);
         FX.Sprite(FX.Random.RandRange(0,7),Where,Drift,
-            FLinearColor(Color,Color*.76f,Color*.5f,(.05f+.22f*Loose)*(.5f+.5f*Strength)),
-            FX.Rand(14.f,30.f)*(.7f+.6f*Strength),FX.Rand(.45f,.9f)+.5f*Loose,.9f,2.2f,0,true);
+            FLinearColor(Color,Color*.76f,Color*.5f,(.03f+.15f*Loose)*(.5f+.5f*Strength)),
+            FX.Rand(11.f,23.f)*(.7f+.6f*Strength),FX.Rand(.45f,.9f)+.5f*Loose,.9f,2.2f,0,true);
     }
 }
 
@@ -515,8 +620,8 @@ void UArcadeFX::TireTrail(FVector WorldOrigin, FVector VelocityCms, float LooseS
         const FVector Where = Patch() + FVector(0, 0, FX.Rand(14.f,27.f));
         const FVector Wind = Sideways*FX.Rand(-104.f,104.f) - Forward*FX.Rand(9.f,41.f)
             + DniproEffects::Breeze(Where,FX.Clock)+FVector(0,0,FX.Rand(19.f,55.f)*(1.f+Wake*Loose));
-        const float Color = FX.Rand(.39f,.59f);
-        const float Alpha = (.076f+.64f*Loose) * (.24f+.76f*Wake) * FX.Rand(.68f,1.f);
+        const float Color = FX.Rand(.30f,.44f);
+        const float Alpha = (.03f+.25f*Loose) * (.24f+.76f*Wake) * FX.Rand(.6f,1.f);
         const float Radius = FX.Rand(55.f,106.f)*(bScooter?.99f:1.15f) * (.8f+.54f*Loose);
         FX.Sprite(FX.Random.RandRange(0,7), Where, Wind,
             FLinearColor(Color,Color*.72f,Color*.43f,Alpha), Radius, FX.Rand(.56f,1.13f)+.92f*Loose,
@@ -1195,6 +1300,18 @@ void UArcadeFX::TickComponent(float DeltaTime, ELevelTick TickType, FActorCompon
     APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
     if (!Camera) return;
     const float Dt = FMath::Min(DeltaTime,.1f);
+    if (auto& Mark=Pool->Rubber; Mark.Dirty && Streaks)
+    {
+        if (Mark.Built) Streaks->UpdateMeshSection(0,Mark.Positions,Mark.Normals,Mark.UV,Mark.Colors,Mark.Tangents);
+        else
+        {
+            TArray<int32> Indices;
+            for (int32 I=0;I<Mark.Positions.Num();I+=4) Indices.Append({I,I+1,I+2,I,I+2,I+3});
+            Streaks->CreateMeshSection(0,Mark.Positions,Indices,Mark.Normals,Mark.UV,Mark.Colors,Mark.Tangents,false);
+        }
+        Mark.Built=true;
+        Mark.Dirty=false;
+    }
     auto& FX = *Pool;
     FX.Clock += Dt;
     FX.AudioDelay = FMath::Max(0.f, FX.AudioDelay-Dt);

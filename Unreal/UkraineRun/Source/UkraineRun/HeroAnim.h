@@ -23,6 +23,14 @@ struct FDniproGait
     // component space (cm; +Y forward, +X the body's left, +Z up). Left, right.
     bool Fit=false;
     FVector Feet[2]={},Hands[2]={};
+    // While seated: how far the torso leans (radians; X forward, Y to its
+    // right) and how far the seat itself is tilted to the right, which the
+    // head makes up for.
+    FVector2D Sway=FVector2D::ZeroVector;
+    float Tilt=0.f;
+    // On foot: the ground under the left and the right foot over the ground
+    // the body stands on (cm), for stairs, kerbs and slopes.
+    float Floor[2]={};
     // Fighting (all clips ready-made, played on the upper body over the
     // legs): Arms 0 empty, 1 fists, 2 pistol; Aim raises the pistol, AimPitch
     // -1 down .. 1 up. Attack counts seconds since a move began (<0 none):
@@ -33,6 +41,7 @@ struct FDniproGait
     float AimPitch=0.f,Attack=-1.f,Hit=-1.f;
     FVector AimAt=FVector::ZeroVector;   // world point the pistol is raised at (zero: straight ahead)
     bool Down=false;          // knocked over
+    bool Shut=false;          // eyes closed (dead or out cold)
     bool Look=false;          // turn the head toward LookAt
     FVector LookAt=FVector::ZeroVector;
     float Rate=1.f;           // personal tempo, so a crowd never walks in step
@@ -168,8 +177,19 @@ private:
     // Upper-body weight per compact bone: 1 from spine_01 up, 0 for the legs.
     TArray<float> Upper,Neckless;
     void Layer(FPoseContext& Base,const FPoseContext& Over,double Weight,bool Whole,bool Head=true) const;
+    double FloorZ[2]={},Tilt=0;
+    FVector2D Sway=FVector2D::ZeroVector;
+    void Plant(FPoseContext& Pose,double Weight) const;
     bool WasAir=false;
-    FVector LookLocal=FVector::ForwardVector;
+    FVector LookLocal=FVector(0.,1.,0.);
+    // The living face, fed to the MetaHuman's RigLogic as pose curves:
+    // blinks, eyes that jump ahead of the head, breath, speech and pain.
+    void UpdateFace(double Dt);
+    void Face(FPoseContext& Pose) const;
+    double Chance();
+    uint32 Seed=0;
+    double NextBlink=1.5,BlinkTime=1.,NextGlance=.5,WShut=0,WPain=0,Speech=0,SpeechGoal=0,NextSound=0;
+    FVector2D Glance=FVector2D::ZeroVector,Eyes=FVector2D::ZeroVector;
     FTransform Owner=FTransform::Identity;
     void Sample(const UAnimSequenceBase* Clip,double Time,FPoseContext& Into) const;
     void Reach(FPoseContext& Pose,double Weight) const;

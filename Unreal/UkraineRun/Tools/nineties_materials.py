@@ -110,11 +110,19 @@ float wx,wy; VNOISE(q/900.,wx); VNOISE(q/900.+17.,wy);
 float j1,j2; VNOISE(q/45.,j1); VNOISE(q/45.+7.,j2);
 float2 w=q+float2(wx,wy)*600.+float2(j1,j2)*38.;
 float n1,n2,n3; VNOISE(w/420.,n1); VNOISE(w/160.+5.,n2); VNOISE(q/2600.+9.,n3);
-// Long meandering cracks are the zero lines of smooth noise. They have been
-// filled with tar over the years, so they read darker than the road.
+// Long meandering cracks run along the zero lines of smooth noise. Dividing by
+// the slope turns the noise into a distance in centimetres, so a crack stays
+// hair-thin to a finger wide instead of swelling where the noise is flat.
 float gate; VNOISE(q/230.+31.,gate);
-float crack=(1.-smoothstep(.0015,.005,abs(n1-.5)))*smoothstep(.42,.58,gate);
-crack=max(crack,(1.-smoothstep(.002,.006,abs(n2-.5)))*smoothstep(.5,.66,n3)*smoothstep(.5,.6,gate));
+float ax,ay,bx,by; VNOISE((w+float2(8.,0.))/420.,ax); VNOISE((w+float2(0.,8.))/420.,ay);
+VNOISE((w+float2(5.,0.))/160.+5.,bx); VNOISE((w+float2(0.,5.))/160.+5.,by);
+float s1=length(float2(ax,ay)-n1),s2=length(float2(bx,by)-n2);
+float d1=abs(n1-.5)*8./max(s1,.004);
+float d2=abs(n2-.5)*5./max(s2,.006);
+float rag; VNOISE(q/5.+3.,rag); rag=(rag-.5)*1.5;
+float open=smoothstep(.44,.72,gate);
+float crack=(1.-smoothstep(.1+.6*open,.7+1.3*open,d1+rag))*smoothstep(.42,.52,gate)*smoothstep(.005,.011,s1);
+crack=max(crack,.8*smoothstep(.008,.016,s2)*(1.-smoothstep(.1+.35*open,.6+.9*open,d2+rag))*smoothstep(.5,.66,n3)*smoothstep(.48,.58,gate));
 // Alligator cracking: small Voronoi cells, only in fatigued stretches.
 float2 c=floor(q/38.); float2 f=q/38.-c; float best=9., second=9.;
 for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){
@@ -140,18 +148,18 @@ def asphalt(graph, node, fx, texture):
     arm = texture('Channels', 520)
     pos = node(unreal.MaterialExpressionWorldPosition, -1600, 900)
     damage = fx('Potholes, cracks, patches, fatigue', DAMAGE, 900, CT.CMOT_FLOAT4, Here=pos)
-    base = fx('Old asphalt', HASH + '''
+    base = fx('Old asphalt', NOISE + '''
 float3 col=Tex*Tint;
 // Old asphalt of 2010: grey-brown binder, dusty, stone barely showing.
 float lum=dot(col,float3(.3,.59,.11));
 col=lerp(col,float3(.25,.24,.225)*(.8+.6*lum),.4);
 col*=lerp(1.,.6,Damage.z);
-col=lerp(col,col*.5,Damage.y);
+col=lerp(col,col*.38,Damage.y);
 col=lerp(col,col*.8,Damage.w);
 // Inside a hole: loose grit and dust, a darker crumbled rim.
 float pot=Damage.x;
-float grain=H21(floor(Here.xy/1.7));
-float3 grit=float3(.27,.26,.24)*(.75+.45*grain);
+float g1,g2,g3; VNOISE(Here.xy/1.9,g1); VNOISE(Here.xy/6.3+3.,g2); VNOISE(Here.xy/31.+9.,g3);
+float3 grit=float3(.125,.115,.1)*(.55+.55*g1+.35*g2)*lerp(.8,1.25,g3);
 col=lerp(col,col*.7,smoothstep(.0,.15,pot)*(1.-smoothstep(.15,.4,pot)));
 col=lerp(col,grit,smoothstep(.2,.45,pot));
 return col;

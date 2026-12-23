@@ -373,6 +373,8 @@ void ADniproPawn::DriveGame(double Dt,Dnipro::Input Keys)
     auto& S=State.Sim;
     const FVector2D From(S.x,S.y);
     const double InitialSpeed=S.speed;
+    // Earth, sand and wet grass hold the tyres worse than asphalt.
+    if (Active>=0) S.grip=1.-(Active?.42:.3)*Terrain(From);
     const float Impact=DriveWithDamage(Dt,Keys);
     if (Active<0) return;
     auto& Car=Vehicles[Active];

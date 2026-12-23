@@ -9,7 +9,9 @@
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/AssetManager.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/DirectionalLight.h"
@@ -375,7 +377,7 @@ static void WeatherSurface(FDniproPart& Part,const FDniproTile& Tile)
         if (Lawn)
         {
             const double Dry=FMath::Clamp(.40+.70*Cloud+.36*Patch,0.,1.);
-            V.Color=FColor(uint8(75.+72.*Dry),uint8(117.+23.*Dry),uint8(106.+25.*Dry));
+            V.Color=FColor(uint8(56.+60.*Dry),uint8(113.+15.*Dry),uint8(78.+30.*Dry));
         }
         else if (Asphalt)
         {
@@ -400,6 +402,132 @@ static void WeatherSurface(FDniproPart& Part,const FDniproTile& Tile)
 
 // Four branching sprays share the summer atlas. Index each open twig once
 // and bend it a little at the middle, keeping the stem on the parent branch.
+// The map exports every face flat. Sacks, pipes and posts are round things with
+// few sides: average the normals over their shallow edges. Real corners, and
+// anything built of big faces such as roofs and walls, stay crisp.
+static void SoftenRound(FDniproPart& Part)
+{
+    auto& V=Part.Buffers.ProcVertexBuffer;
+    TMap<FIntVector,TArray<int32,TInlineAllocator<8>>> Shared;
+    TArray<double> Areas;
+    Areas.SetNumZeroed(V.Num()/3);
+    for (int32 K=0;K+2<V.Num();K+=3)
+    {
+        const FVector A=V[K].Position,B=V[K+1].Position,C=V[K+2].Position;
+        if (FMath::Min3((B-A).SizeSquared(),(C-B).SizeSquared(),(A-C).SizeSquared())>35.*35.) continue;
+        Areas[K/3]=FVector::CrossProduct(B-A,C-A).Size();
+        for (int32 N=0;N<3;++N)
+        {
+            const FVector P=V[K+N].Position*4.;
+            Shared.FindOrAdd(FIntVector(FMath::RoundToInt32(P.X),FMath::RoundToInt32(P.Y),FMath::RoundToInt32(P.Z))).Add(K+N);
+        }
+    }
+    TArray<TPair<int32,FVector>> Smooth;
+    for (const auto& Pair:Shared)
+        for (const int32 I:Pair.Value)
+        {
+            FVector Sum=FVector::ZeroVector;
+            for (const int32 J:Pair.Value)
+                if (FVector::DotProduct(V[I].Normal,V[J].Normal)>.45) Sum+=V[J].Normal*Areas[J/3];
+            if (Sum.Normalize()) Smooth.Emplace(I,Sum);
+        }
+    for (const auto& Pair:Smooth) V[Pair.Key].Normal=Pair.Value;
+}
+
+// The map's willows are closed hulls painted with leaves. Hang sprays of real
+// ones over every face instead, stem up and narrow, as willow twigs trail.
+static void HangWillow(TArray<FDniproPart>& Parts)
+{
+    FDniproPart Crown;
+    Crown.Surface=TEXT("ue_leaves");
+    auto& Out=Crown.Buffers;
+    Out.bEnableCollision=false;
+    Out.bSectionVisible=true;
+    Out.SectionLocalBox.Init();
+    FRandomStream R(60913);
+    for (int32 I=Parts.Num()-1;I>=0;--I)
+    {
+        const bool Shade=Parts[I].Surface==TEXT("dkwshadow");
+        if (!Shade && Parts[I].Surface!=TEXT("dkwillow")) continue;
+        const auto V=MoveTemp(Parts[I].Buffers.ProcVertexBuffer);
+        Parts.RemoveAt(I);
+        for (int32 K=0;K+5<V.Num();K+=6)
+        {
+            // Two lower corners, then the two upper ones (details/stop.py).
+            const FVector A=V[K].Position,B=V[K+1].Position,C=V[K+2].Position,D=V[K+5].Position;
+            const FVector Fall=(A+B-C-D)*.5;
+            const double Length=Fall.Size(),Width=((B-A).Size()+(C-D).Size())*.5;
+            const bool Twig=Width<20.;
+            if (Length<8. || (Twig && Shade)) continue;
+            const FVector Down=(Fall/Length+FVector(0.,0.,-.9)).GetSafeNormal(1.e-6,FVector::DownVector);
+            const FVector Face=FVector::CrossProduct(B-A,D-A).GetSafeNormal(1.e-6,FVector::ForwardVector);
+            const int32 Count=Twig?FMath::CeilToInt32(Length/62.):FMath::FloorToInt32(Length*Width/1900.+R.FRand());
+            for (int32 J=0;J<Count;++J)
+            {
+                const double S=Twig?(J+R.FRand()*.5)/Count:R.FRand(),T=R.FRandRange(.08f,.92f);
+                const FVector Stem=FMath::Lerp(FMath::Lerp(D,C,T),FMath::Lerp(A,B,T),S)+Face*(Twig?0.:R.FRandRange(-20.f,9.f));
+                const double Long=FMath::Min(double(R.FRandRange(72.f,118.f)),Stem.Z-95.);
+                if (Long<25.) continue;
+                const FVector Side=FVector::CrossProduct(Down,Face).GetSafeNormal(1.e-6,FVector::RightVector)
+                    .RotateAngleAxis(R.FRandRange(-58.f,58.f),Down);
+                const double Half=Long*R.FRandRange(.17f,.25f);
+                const FVector2D Cell(R.FRand()<.5f?0.:.5,R.FRand()<.5f?0.:.5);
+                const double Tone=R.FRandRange(.74f,1.04f)*(Shade?.8:1.);
+                const FColor Color(uint8(160.*Tone),uint8(178.*Tone),uint8(104.*Tone));
+                const FVector Normal=(Face*.62+FVector(0.,0.,.8)).GetSafeNormal();
+                const int32 Start=Out.ProcVertexBuffer.Num();
+                for (int32 N=0;N<4;++N)
+                {
+                    const bool Right=N==1 || N==2,Tip=N>=2;
+                    auto& P=Out.ProcVertexBuffer.AddDefaulted_GetRef();
+                    P.Position=Stem+Side*(Right?Half:-Half)+Down*(Tip?Long:0.);
+                    P.Normal=Normal;
+                    P.Tangent=FProcMeshTangent(Side,false);
+                    P.UV0=Cell+FVector2D(Right?.5:0.,Tip?0.:.5);
+                    P.Color=Color;
+                    Out.SectionLocalBox+=P.Position;
+                }
+                Out.ProcIndexBuffer.Append({uint32(Start),uint32(Start+1),uint32(Start+2),uint32(Start),uint32(Start+2),uint32(Start+3)});
+            }
+        }
+    }
+    if (Out.ProcVertexBuffer.IsEmpty()) return;
+    // The bole and the boughs are plain red timber on the map: give them bark.
+    const FBox Under=Out.SectionLocalBox.ExpandBy(FVector(130.,130.,0.));
+    FDniproPart Bole;
+    Bole.Surface=TEXT("ue_bark");
+    auto& Wood=Bole.Buffers;
+    Wood.bEnableCollision=false;
+    Wood.bSectionVisible=true;
+    Wood.SectionLocalBox.Init();
+    for (auto& Part:Parts)
+    {
+        if (Part.Surface!=TEXT("dkwood")) continue;
+        const auto V=MoveTemp(Part.Buffers.ProcVertexBuffer);
+        Part.Buffers.ProcIndexBuffer.Reset();
+        Part.Buffers.ProcVertexBuffer.Reset();
+        for (int32 K=0;K+2<V.Num();K+=3)
+        {
+            FBox Span(ForceInit);
+            for (int32 N=0;N<3;++N) Span+=V[K+N].Position;
+            const FVector2D Mid(Span.GetCenter());
+            const bool Tree=(Span.Min.Z>170. || Span.GetSize().Z>100.) && Under.IsInsideXY(FVector(Mid,0.));
+            auto& To=Tree?Wood:Part.Buffers;
+            for (int32 N=0;N<3;++N)
+            {
+                To.ProcIndexBuffer.Add(To.ProcVertexBuffer.Num());
+                auto& P=To.ProcVertexBuffer.Add_GetRef(V[K+N]);
+                if (!Tree) continue;
+                P.Color=FColor(92,104,112);
+                Wood.SectionLocalBox+=P.Position;
+            }
+        }
+    }
+    Parts.RemoveAll([](const FDniproPart& P){ return P.Buffers.ProcVertexBuffer.IsEmpty(); });
+    if (!Wood.ProcVertexBuffer.IsEmpty()) Parts.Add(MoveTemp(Bole));
+    Parts.Add(MoveTemp(Crown));
+}
+
 static void CurveSprays(FDniproPart& Part)
 {
     auto& B=Part.Buffers;
@@ -474,16 +602,14 @@ void ADniproDistrict::LightDistrict(bool Evening)
     {
         auto* Sun=It->FindComponentByClass<UDirectionalLightComponent>();
         if (!Sun) continue;
-        // A dusty industrial summer as on the 2015 street photos of the BAM:
-        // a bleached sun through smog from the steel works, soft-edged shadows.
-        // By day a lid of low grey cloud: the sun a pale smear, shadows soft and
-        // weak, the light mostly from the sky. In the evening it breaks
-        // through low over the blocks.
+        // A clear working day in August: a high, slightly warm sun between small
+        // fair-weather clouds, crisp shadows, half the light from the blue sky.
+        // In the evening it comes in low and golden along the blocks.
         It->SetActorRotation(Evening?FRotator(-11.5,58.,0.):FRotator(-50.,-29.,0.));
-        Sun->SetIntensity(Evening?5.8f:4.2f);
+        Sun->SetIntensity(Evening?7.f:9.f);
         Sun->SetUseTemperature(true);
-        Sun->SetTemperature(Evening?4300.f:6500.f);
-        Sun->SetLightSourceAngle(Evening?1.4f:9.f);
+        Sun->SetTemperature(Evening?4200.f:5700.f);
+        Sun->SetLightSourceAngle(Evening?1.f:.6f);
         Sun->SetLightSourceSoftAngle(.24f);
 
         // Spend the nearest cascade on wheels, feet and the first tree row.
@@ -500,10 +626,10 @@ void ADniproDistrict::LightDistrict(bool Evening)
         Sun->ContactShadowCastingIntensity=.78f;
         // Shafts through the crowns and between the blocks. Low sun scatters more.
         Sun->SetVolumetricScatteringIntensity(Evening?1.7f:1.25f);
-        // The cloud lid shades the ground where it is thick.
+        // Cloud shadows drift over the ground.
         Sun->bCastCloudShadows=true;
-        Sun->CloudShadowStrength=Evening?.6f:1.f;
-        Sun->CloudShadowOnSurfaceStrength=Evening?.6f:1.f;
+        Sun->CloudShadowStrength=.5f;
+        Sun->CloudShadowOnSurfaceStrength=.5f;
         Sun->MarkRenderStateDirty();
     }
 
@@ -511,7 +637,7 @@ void ADniproDistrict::LightDistrict(bool Evening)
     {
         auto* Sky=It->GetLightComponent();
         if (!Sky) continue;
-        Sky->SetIntensity(Evening?1.5f:2.1f);
+        Sky->SetIntensity(Evening?1.5f:1.6f);
         // Slightly warm bounce from the pavement under projecting balconies.
         Sky->SetLowerHemisphereColor(FLinearColor(.062f,.056f,.047f));
     }
@@ -522,13 +648,13 @@ void ADniproDistrict::LightDistrict(bool Evening)
         if (!Haze) continue;
         // Smog from stoves, trash fires and old engines: grey, a little brown.
         Haze->SetStartDistance(1200.f);
-        Haze->SetFogDensity(Evening?.026f:.028f);
+        Haze->SetFogDensity(Evening?.022f:.016f);
         Haze->SetFogHeightFalloff(.24f);
         Haze->SetFogMaxOpacity(.78f);
-        Haze->SetFogInscatteringColor(Evening?FLinearColor(.34f,.31f,.3f):FLinearColor(.5f,.5f,.47f));
+        Haze->SetFogInscatteringColor(Evening?FLinearColor(.34f,.31f,.3f):FLinearColor(.5f,.5f,.47f)*1.f);
         Haze->SetDirectionalInscatteringStartDistance(2350.f);
         Haze->SetDirectionalInscatteringExponent(Evening?7.f:12.f);
-        Haze->SetDirectionalInscatteringColor(Evening?FLinearColor(.88f,.48f,.18f):FLinearColor(.43f,.39f,.32f));
+        Haze->SetDirectionalInscatteringColor(Evening?FLinearColor(.88f,.48f,.18f):FLinearColor(.43f,.39f,.32f)*1.f);
         // Near the camera the haze is lit by the sun and the sky, and shadowed
         // by trees and houses. Forward scattering keeps it bright toward the sun
         // and nearly clear with the sun behind.
@@ -550,13 +676,15 @@ void ADniproDistrict::LightDistrict(bool Evening)
             Overcast=UMaterialInstanceDynamic::Create(Cloud->GetMaterial(),this);
             Cloud->SetMaterial(Overcast);
         }
-        // Engine defaults: coverage -0.2, density 0.008. Slightly more,
-        // greyer cloud than the default fair weather.
-        // Lower coverage values mean more cloud here.
-        Overcast->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),Evening?-.45f:-1.f);
-        Overcast->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),Evening?.009f:.012f);
-        Overcast->SetScalarParameterValue(TEXT("StormClouds"),Evening?0.f:.35f);
-        Overcast->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"),FLinearColor(.8f,.8f,.79f,.5f));
+        // Small bright cumulus. Higher coverage values mean more cloud; the
+        // engine defaults are coverage -0.2, density 0.008 and scale 256.
+        Overcast->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"),-.2f);
+        Overcast->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),.02f);
+        Overcast->SetScalarParameterValue(TEXT("StormClouds"),0.f);
+        Overcast->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"),FLinearColor(.8f,.8f,.79f,.5f)*1.225f);
+        Overcast->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"),64.f);
+        Cloud->SetLayerBottomAltitude(1.6f);
+        Cloud->SetLayerHeight(4.f);
     }
 
     // Dust and smoke in the air: several times the default aerosol load and
@@ -628,6 +756,9 @@ UMaterialInstanceDynamic* ADniproDistrict::Surface(const FString& Slug)
             Bind(TEXT("_arm.jpg"),TEXT("Channels"));
         }
     }
+    static const TSet<FString> Underfoot={TEXT("dkroad"),TEXT("dkcourt"),TEXT("dkpave"),TEXT("dkpath"),
+        TEXT("dkgrass"),TEXT("dkearth"),TEXT("dkcurb"),TEXT("dgravel"),TEXT("ue_leaves"),TEXT("ue_bark")};
+    if (Underfoot.Contains(Slug)) KeepSharp(Mat);
     Surfaces.Add(Slug,Mat);
     return Mat;
 }
@@ -648,18 +779,29 @@ UProceduralMeshComponent* ADniproDistrict::Build(const TArray<FDniproPart>& Part
     return Mesh;
 }
 
-UProceduralMeshComponent* ADniproDistrict::Model(const FString& File)
+bool ADniproDistrict::ReadModel(const FString& File,TArray<FDniproPart>& Parts) const
 {
-    TArray<FDniproPart> Parts;
     if (DniproSpace::Decode(File,Parts))
     {
         if (File.StartsWith(TEXT("World/")))
+        {
+            for (auto& Part:Parts) DniproSpace::SoftenRound(Part);
+            DniproSpace::HangWillow(Parts);
+        }
+        if (File.StartsWith(TEXT("World/")))
             if (const auto* Tile=Tiles.FindByPredicate([&](const FDniproTile& T){return T.File==File;}))
                 for (auto& Part:Parts) DniproSpace::WeatherSurface(Part,*Tile);
-        return Build(Parts);
+        return true;
     }
     UE_LOG(LogTemp,Error,TEXT("Missing or invalid Dnipro mesh %s"),*File);
-    return nullptr;
+    Parts.Reset();
+    return false;
+}
+
+UProceduralMeshComponent* ADniproDistrict::Model(const FString& File)
+{
+    TArray<FDniproPart> Parts;
+    return ReadModel(File,Parts)?Build(Parts):nullptr;
 }
 
 TArray<UProceduralMeshComponent*> ADniproDistrict::Articulate(const FString& File,const TArray<FVector>& Pivots)
@@ -810,9 +952,8 @@ void ADniproDistrict::Plant(const FJsonObject& Data)
     }
 }
 
-UProceduralMeshComponent* ADniproDistrict::Grove(const FDniproTile& Tile)
+void ADniproDistrict::Grove(const FDniproTile& Tile,TArray<FDniproPart>& Parts) const
 {
-    TArray<FDniproPart> Parts;
     for (int32 I=0;I<4;++I)
     {
         if (Tile.Plants[I].IsEmpty()) continue;
@@ -879,7 +1020,6 @@ UProceduralMeshComponent* ADniproDistrict::Grove(const FDniproTile& Tile)
             }
         }
     }
-    return Build(Parts);
 }
 
 bool ADniproDistrict::Load(const FJsonObject& Data)
@@ -946,8 +1086,84 @@ bool ADniproDistrict::Load(const FJsonObject& Data)
     return true;
 }
 
+void ADniproDistrict::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    if (Preparing.IsValid()) Preparing.Wait();
+    Stock.Reset();
+    Super::EndPlay(EndPlayReason);
+}
+
+// Runs on a worker. Touches no component and only reads the tiles.
+void ADniproDistrict::Prepare(FDniproStock& Out)
+{
+    auto& T=Tiles[Out.Tile];
+    if (Out.Kind==FDniproStock::EKind::City)
+    {
+        if (ReadModel(T.File,Out.Parts)) MapGround(T,Out);
+    }
+    else if (Out.Kind==FDniproStock::EKind::Trees) Grove(T,Out.Parts);
+    else Litter(T,Out);
+}
+
+void ADniproDistrict::Receive(FDniproStock& In)
+{
+    auto& T=Tiles[In.Tile];
+    if (In.Kind==FDniproStock::EKind::City)
+    {
+        T.City=Build(In.Parts);
+        T.Invalid=!T.City.IsValid();
+        T.Ground=MoveTemp(In.Ground);
+        T.Hard=MoveTemp(In.Hard);
+    }
+    else if (In.Kind==FDniproStock::EKind::Trees)
+    {
+        T.Trees=Build(In.Parts);
+        T.EmptyGrove=!T.Trees.IsValid();
+        if (!T.EmptyGrove) ShadeGrove(T);
+    }
+    else
+    {
+        T.Littered=true;
+        DropScans(T);
+        SpawnScans(T,In.Batch);
+        Rest=MoveTemp(In.Parts);
+        RestTile=In.Tile;
+    }
+}
+
+// One more piece of the litter that has arrived.
+void ADniproDistrict::LayRest()
+{
+    auto* Mesh=Build({Rest.Pop(EAllowShrinking::No)});
+    if (!Mesh) return;
+    Mesh->SetCullDistance(26000.f);
+    Mesh->bAffectDistanceFieldLighting=false;
+    Tiles[RestTile].Litter.Add(Mesh);
+}
+
+void ADniproDistrict::DropLitter(FDniproTile& Tile)
+{
+    for (const auto& Mesh:Tile.Litter) if (Mesh.IsValid()) Mesh->DestroyComponent();
+    Tile.Litter.Reset();
+    Tile.Littered=false;
+    DropScans(Tile);
+}
+
 void ADniproDistrict::UpdateNeighborhood(const FVector& Center,bool Immediate)
 {
+    if (Stock)
+    {
+        if (!Immediate && !Preparing.IsCompleted()) return;
+        Preparing.Wait();
+        const TUniquePtr<FDniproStock> Done=MoveTemp(Stock);
+        Receive(*Done);
+        if (!Immediate) return;
+    }
+    while (!Rest.IsEmpty())
+    {
+        LayRest();
+        if (!Immediate) return;
+    }
     const FVector2D Here(Center.X,Center.Y);
     TArray<int32> Needed;
     for (int32 I=0;I<Tiles.Num();I++)
@@ -959,9 +1175,12 @@ void ADniproDistrict::UpdateNeighborhood(const FVector& Center,bool Immediate)
             T.City->DestroyComponent();
             for (const auto& Copy:T.Lumen) if (Copy.IsValid()) Copy->DestroyComponent();
             T.Lumen.Reset();
+            T.Cells.Reset();
+            T.Sheltered=false;
             T.Ground.Empty();
+            T.Hard.Empty();
         }
-        if ((D>30000. || !T.City.IsValid()) && T.Litter.IsValid()) { T.Litter->DestroyComponent(); DropScans(T); }
+        if ((D>30000. || !T.City.IsValid()) && T.Littered) DropLitter(T);
         if (D>38000. && T.Trees.IsValid())
         {
             T.Trees->DestroyComponent();
@@ -970,7 +1189,8 @@ void ADniproDistrict::UpdateNeighborhood(const FVector& Center,bool Immediate)
         }
         if (!T.Invalid && ((D<48000. && !T.City.IsValid()) ||
                            (D<30500. && !T.EmptyGrove && !T.Trees.IsValid()) ||
-                           (D<24000. && !T.Litter.IsValid()))) Needed.Add(I);
+                           (T.City.IsValid() && !T.Sheltered) ||
+                           (D<24000. && !T.Littered))) Needed.Add(I);
     }
     Needed.Sort([&](int32 A,int32 B) {
         return (Tiles[A].Center-Here).SizeSquared() < (Tiles[B].Center-Here).SizeSquared();
@@ -978,22 +1198,58 @@ void ADniproDistrict::UpdateNeighborhood(const FVector& Center,bool Immediate)
     for (const int32 I:Needed)
     {
         auto& T=Tiles[I];
+        const double D=FVector2D::Distance(Here,T.Center);
+        // Now, when all must be there at once; otherwise one thing a frame.
+        auto Fetch=[&](FDniproStock::EKind Kind)
+        {
+            auto Order=MakeUnique<FDniproStock>();
+            Order->Kind=Kind;
+            Order->Tile=I;
+            if (Immediate)
+            {
+                Prepare(*Order);
+                Receive(*Order);
+                while (!Rest.IsEmpty()) LayRest();
+                return;
+            }
+            Stock=MoveTemp(Order);
+            Preparing=UE::Tasks::Launch(UE_SOURCE_LOCATION,[this,Out=Stock.Get()]{ Prepare(*Out); },
+                                        UE::Tasks::ETaskPriority::BackgroundNormal);
+        };
         if (!T.City.IsValid())
         {
-            T.City=Model(T.File);
-            T.Invalid=!T.City.IsValid();
-            if (!T.Invalid) { ShelterTile(T); MapGround(T); }
+            if (!Immediate) OrderShelter(T);
+            Fetch(FDniproStock::EKind::City);
+            if (!Immediate) return;
         }
-        if (!T.EmptyGrove && !T.Trees.IsValid() && FVector2D::Distance(Here,T.Center)<30500.)
+        if (T.City.IsValid() && !T.Sheltered && (Immediate || !T.Cells || T.Cells->HasLoadCompleted()))
         {
-            T.Trees=Grove(T);
-            T.EmptyGrove=!T.Trees.IsValid();
-            if (!T.EmptyGrove) ShadeGrove(T);
+            ShelterTile(T);
+            T.Sheltered=true;
+            T.Cells.Reset();
+            if (!Immediate) return;
         }
-        if (T.City.IsValid() && !T.Litter.IsValid() && FVector2D::Distance(Here,T.Center)<24000.)
-            T.Litter=Litter(T);
-        if (!Immediate) break;
+        if (!T.EmptyGrove && !T.Trees.IsValid() && D<30500.)
+        {
+            Fetch(FDniproStock::EKind::Trees);
+            if (!Immediate) return;
+        }
+        if (T.City.IsValid() && !T.Littered && D<24000.)
+        {
+            Fetch(FDniproStock::EKind::Litter);
+            if (!Immediate) return;
+        }
     }
+}
+
+// Asks for the tile's Lumen cells ahead of ShelterTile.
+void ADniproDistrict::OrderShelter(FDniproTile& Tile)
+{
+    const auto* Names=LumenCells.Find(Tile.File);
+    if (!Names || Tile.Cells) return;
+    TArray<FSoftObjectPath> Paths;
+    for (const auto& Name:*Names) Paths.Emplace(DniproSpace::LumenAsset(Name));
+    if (!Paths.IsEmpty()) Tile.Cells=UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths));
 }
 
 void ADniproDistrict::PreviewBAM()
@@ -1011,7 +1267,9 @@ void ADniproDistrict::ShelterTile(FDniproTile& Tile)
     for (const auto& Name:*Names)
     {
         const FString Asset=DniproSpace::LumenAsset(Name);
-        auto* Shape=LoadObject<UStaticMesh>(nullptr,*Asset);
+        // A plain load would wait for everything else that is still streaming.
+        auto* Shape=FindObject<UStaticMesh>(nullptr,*Asset);
+        if (!Shape) Shape=LoadObject<UStaticMesh>(nullptr,*Asset);
         if (!Shape)
         {
             UE_LOG(LogTemp,Warning,TEXT("Missing Lumen cell %s"),*Asset);

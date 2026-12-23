@@ -44,6 +44,8 @@ struct FTuft
 };
 // Three tall clumps first, then short ones (see UStreetVerge::BeginPlay).
 constexpr int32 TallTufts=3;
+// Then the wide low clumps that close the sward (the carpet).
+constexpr int32 LooseTufts=6;
 
 FVector2D ReadXY(const TSharedPtr<FJsonValue>& V)
 {
@@ -74,6 +76,21 @@ struct FPaving
         if ((U>0 && V<0) || (U<0 && V>0)) return false;
         const double W = (A.X-C.X)*(P.Y-C.Y)-(A.Y-C.Y)*(P.X-C.X);
         return (U>=0 && V>=0 && W>=0) || (U<=0 && V<=0 && W<=0);
+    }
+};
+
+// A piece of lawn off the street level: a bank, a sunken terrace.
+struct FSlope
+{
+    FVector2D A, B, C;
+    double ZA, ZB, ZC;
+    bool Height(const FVector2D& P,double& Z) const
+    {
+        const double Area=FVector2D::CrossProduct(B-A,C-A);
+        const double U=FVector2D::CrossProduct(P-A,C-A)/Area,V=FVector2D::CrossProduct(B-A,P-A)/Area;
+        if (U<0. || V<0. || U+V>1.) return false;
+        Z=ZA+(ZB-ZA)*U+(ZC-ZA)*V;
+        return true;
     }
 };
 
@@ -213,7 +230,8 @@ struct FPatch
 
 struct FStreetVergeData
 {
-    Dnipro::RoadRules Obstacles;
+    Dnipro::RoadRules Obstacles,Sunken;
+    TMap<FIntPoint,TArray<DniproVerge::FSlope>> Slopes;
     TMap<FIntPoint,TArray<DniproVerge::FRoad>> Roads;
     TMap<FIntPoint,TArray<DniproVerge::FPaving>> Paved;
     TSet<FIntPoint> ReadZones;
@@ -230,7 +248,7 @@ struct FStreetVergeData
         const auto World=DniproSpace::Read(TEXT("world.json"));
         if (!World) return false;
         for (auto& Id:Assigned) Id=Center;
-        auto AddPolygon=[this](const FVergeValues& Values)
+        auto AddPolygon=[this](const FVergeValues& Values,bool Low=false)
         {
             std::vector<Dnipro::Point> Points;
             Points.reserve(Values.Num());
@@ -239,15 +257,15 @@ struct FStreetVergeData
                 const FVector2D P=ReadXY(Value);
                 Points.push_back({P.X,P.Y});
             }
-            Obstacles.add(std::move(Points));
+            (Low?Sunken:Obstacles).add(std::move(Points));
         };
         for (const TCHAR* Key:{TEXT("buildings"),TEXT("water"),TEXT("solids")})
             for (const auto& Outline:World->GetArrayField(Key)) AddPolygon(Outline->AsArray());
         AddPolygon(World->GetArrayField(TEXT("stadium")));
-        // Sunken ground (details/terrace.py): verge grass is planted at street level.
+        // Sunken ground (details/terrace.py): grass there stands on the slopes.
         const TArray<TSharedPtr<FJsonValue>>* Holes=nullptr;
         if (World->TryGetArrayField(TEXT("holes"),Holes))
-            for (const auto& Outline:*Holes) AddPolygon(Outline->AsArray());
+            for (const auto& Outline:*Holes) AddPolygon(Outline->AsArray(),true);
         const auto& City=*World->GetObjectField(TEXT("city"));
         for (const auto& Name:City.GetArrayField(TEXT("models")))
         {
@@ -316,6 +334,26 @@ struct FStreetVergeData
             const int64 End=Offset+int64(Count)*36;
             if (End>Bytes.Num() || Count%3!=0) return;
             const FString Mat=UTF8_TO_TCHAR(Name);
+            if (Mat==TEXT("dkgrass"))
+                for (int64 At=Offset;At<End;At+=108)
+                {
+                    FVector2D P[3];
+                    double Z[3];
+                    for (int32 N=0;N<3;++N)
+                    {
+                        float Raw[3];
+                        FMemory::Memcpy(Raw,Bytes.GetData()+At+N*36,12);
+                        P[N]=FVector2D(Raw[1]*.01+1120.,Raw[0]*.01+1120.);
+                        Z[N]=Raw[2];
+                    }
+                    const FVector2D Mid=(P[0]+P[1]+P[2])/3.;
+                    if (!Sunken.blocked(Mid.X,Mid.Y,.05) || FMath::Abs(FVector2D::CrossProduct(P[1]-P[0],P[2]-P[0]))<.001) continue;
+                    const FIntPoint Min=Cell(FMath::Min3(P[0].X,P[1].X,P[2].X),FMath::Min3(P[0].Y,P[1].Y,P[2].Y));
+                    const FIntPoint Max=Cell(FMath::Max3(P[0].X,P[1].X,P[2].X),FMath::Max3(P[0].Y,P[1].Y,P[2].Y));
+                    for (int32 X=Min.X;X<=Max.X;++X)
+                        for (int32 Y=Min.Y;Y<=Max.Y;++Y)
+                            Slopes.FindOrAdd(FIntPoint(X,Y)).Add(FSlope{P[0],P[1],P[2],Z[0],Z[1],Z[2]});
+                }
             if (Mat==TEXT("dkpave") || Mat==TEXT("dkpath") || Mat==TEXT("dkcourt") ||
                 Mat==TEXT("dglane") || Mat==TEXT("dk38dust") || Mat==TEXT("dkroad"))
             {
@@ -349,6 +387,20 @@ struct FStreetVergeData
         ReadGround(Id);
         const auto* Strips=Roads.Find(Id);
         const auto* Pavement=Paved.Find(Id);
+        const auto* Banks=Slopes.Find(Id);
+        // Where grass may stand and how high the ground is there.
+        const auto Soil=[&](const FVector2D& P,double Radius,double& Z)
+        {
+            Z=0.;
+            if (Obstacles.blocked(P.X,P.Y,Radius)) return false;
+            if (Sunken.blocked(P.X,P.Y,Radius))
+            {
+                bool Found=false;
+                if (Banks) for (const FSlope& B:*Banks) { double H=0.; if (B.Height(P,H) && (!Found || H>Z)) { Z=H; Found=true; } }
+                return Found;
+            }
+            return true;
+        };
         FPatch Patch(Id);
         auto& R=Patch.Random;
         // Its own stream, so the blades stay where they always were.
@@ -358,9 +410,10 @@ struct FStreetVergeData
             const FVector2D P((Id.X+R.FRand())*Grid,(Id.Y+R.FRand())*Grid);
             double Edge=10.;
             if (Strips) for (const FRoad& S:*Strips) Edge=FMath::Min(Edge,S.Edge(P));
-            if (Edge<.115 || Obstacles.blocked(P.X,P.Y,.18)) continue;
+            double Z=0.;
+            if (Edge<.115 || !Soil(P,.18,Z)) continue;
             if (Pavement && Pavement->ContainsByPredicate([&](const FPaving& T){ return T.Contains(P); })) continue;
-            const FVector Root((P.Y-Id.Y*Grid)*100.,(P.X-Id.X*Grid)*100.,.06);
+            const FVector Root((P.Y-Id.Y*Grid)*100.,(P.X-Id.X*Grid)*100.,Z+.06);
             if (Edge<.92 && R.FRand()<.115f) Patch.Stone(Root);
             const float Meadow=FMath::PerlinNoise2D(P*.17);
             const float Cluster=FMath::PerlinNoise2D(P*.76);
@@ -371,10 +424,10 @@ struct FStreetVergeData
             const FLinearColor Tint=FLinearColor(.054f,.15f,.019f)*(1.f-Dry)+
                 FLinearColor(.35f,.269f,.066f)*Dry;
             const double Height=Patch.Range(9.f,28.f)*(.52+Density*.81)*(Edge<.35?.71:1.);
-            if (Kinds>TallTufts && Edge>.2 && Sprout.FRand()<.24f)
+            if (Kinds>=LooseTufts && Edge>.2 && Sprout.FRand()<.24f)
             {
                 const bool Tall=Density>.55f && Sprout.FRand()<.6f;
-                const int32 Mesh=Tall?Sprout.RandRange(0,TallTufts-1):Sprout.RandRange(TallTufts,Kinds-1);
+                const int32 Mesh=Tall?Sprout.RandRange(0,TallTufts-1):Sprout.RandRange(TallTufts,LooseTufts-1);
                 const double Size=Tall?Sprout.FRandRange(.75f,1.25f)*(.6+Density*.6):Sprout.FRandRange(1.f,1.7f);
                 Tufts.Add({Mesh,FTransform(FRotator(0.,Sprout.FRandRange(0.f,360.f),0.),
                                            Root+FVector(Sprout.FRandRange(-4.f,4.f),Sprout.FRandRange(-4.f,4.f),-.5),
@@ -398,8 +451,30 @@ struct FStreetVergeData
             if (Edge>1.3 && Density>.65f && R.FRand()<.004f && !Obstacles.blocked(P.X,P.Y,.72))
                 Patch.Sapling(Root);
         }
+        // The carpet: overlapping wide clumps wherever the meadow is thick
+        // enough, thinning out to bare ground over a metre or two.
+        for (int32 I=0;I<CarpetTries && Kinds>LooseTufts;++I)
+        {
+            const FVector2D P((Id.X+Sprout.FRand())*Grid,(Id.Y+Sprout.FRand())*Grid);
+            const float Luck=Sprout.FRand();
+            const float Meadow=FMath::PerlinNoise2D(P*.17);
+            const float Cluster=FMath::PerlinNoise2D(P*.76);
+            const float Cover=FMath::Clamp(.86f+Meadow*.8f+Cluster*.5f,.08f,1.f);
+            if (Luck>Cover) continue;
+            double Edge=10.;
+            if (Strips) for (const FRoad& S:*Strips) Edge=FMath::Min(Edge,S.Edge(P));
+            double Z=0.;
+            if (Edge<.24 || !Soil(P,.22,Z)) continue;
+            if (Pavement && Pavement->ContainsByPredicate([&](const FPaving& T){ return T.Contains(P); })) continue;
+            const float Dry=FMath::Clamp(.1f+FMath::PerlinNoise2D(P*.38)*.6f+Sprout.FRandRange(-.1f,.1f)+(Edge<.5?.12f:0.f),0.f,1.f);
+            const double Size=Sprout.FRandRange(.95f,1.6f)*(.6+.5*Cover)*(Edge<.5?.7:1.);
+            Tufts.Add({Sprout.RandRange(LooseTufts,Kinds-1),
+                FTransform(FRotator(Sprout.FRandRange(-5.f,5.f),Sprout.FRandRange(0.f,360.f),Sprout.FRandRange(-5.f,5.f)),
+                    FVector((P.Y-Id.Y*Grid)*100.,(P.X-Id.X*Grid)*100.,Z-.8),FVector(Size,Size,Size*Sprout.FRandRange(.7f,1.05f))),Dry});
+        }
         return MoveTemp(Patch.Buffer);
     }
+    static constexpr int32 CarpetTries=2500;
 };
 
 UStreetVerge::UStreetVerge()
@@ -422,13 +497,20 @@ void UStreetVerge::BeginPlay()
         TEXT("grass_medium_01/Import/grass_medium_01/StaticMeshes/grass_medium_01_tall_c_LOD0"),
         TEXT("grass_medium_01/Import/grass_medium_01/StaticMeshes/grass_medium_01_small_a_LOD0"),
         TEXT("grass_bermuda_01/Import/grass_bermuda_01/StaticMeshes/grass_bermuda_01_seedling_a"),
-        TEXT("grass_bermuda_01/Import/grass_bermuda_01/StaticMeshes/grass_bermuda_01_seedling_d")};
+        TEXT("grass_bermuda_01/Import/grass_bermuda_01/StaticMeshes/grass_bermuda_01_seedling_d"),
+        TEXT("grass_medium_01/Import/grass_medium_01/StaticMeshes/grass_medium_01_large_a_LOD0"),
+        TEXT("grass_medium_01/Import/grass_medium_01/StaticMeshes/grass_medium_01_large_b_LOD0"),
+        TEXT("grass_medium_01/Import/grass_medium_01/StaticMeshes/grass_medium_01_large_c_LOD0"),
+        TEXT("grass_medium_01/Import/grass_medium_01/StaticMeshes/grass_medium_01_mid_a_LOD0"),
+        TEXT("grass_medium_02/Import/grass_medium_02/StaticMeshes/grass_medium_02_c"),
+        TEXT("grass_medium_02/Import/grass_medium_02/StaticMeshes/grass_medium_02_d")};
     for (const TCHAR* Name:Names)
     {
         const FString Path=FString(TEXT("/Game/Plants/"))+Name;
         auto* Mesh=LoadObject<UStaticMesh>(nullptr,*(Path+TEXT(".")+FPaths::GetBaseFilename(Path)),nullptr,LOAD_Quiet|LOAD_NoWarn);
         if (!Mesh) { TuftMeshes.Reset(); break; }
         TuftMeshes.Add(Mesh);
+        ADniproDistrict::KeepSharp(Mesh->GetMaterial(0));
     }
 #if WITH_EDITOR
     if (!TuftMeshes.IsEmpty())
@@ -464,7 +546,9 @@ void UStreetVerge::TickComponent(float DeltaTime,ELevelTick TickType,FActorCompo
         for (int32 N=0;N<SlotCount;++N)
         {
             const FIntPoint Diff=Data->Assigned[N]-Center;
-            if (Diff.X*Diff.X+Diff.Y*Diff.Y>13) ShowSlot(N,false);
+            // Hiding rebuilds a mesh; a cell just outside may stay until its
+            // slot is needed. Only what a jump left far behind goes at once.
+            if (Diff.X*Diff.X+Diff.Y*Diff.Y>50) ShowSlot(N,false);
         }
         for (int32 X=-Ring;X<=Ring;++X)
         {
@@ -500,7 +584,8 @@ void UStreetVerge::TickComponent(float DeltaTime,ELevelTick TickType,FActorCompo
             auto& Tuft=Tufts[Index*Kinds+K];
             TArray<FTransform> Spots;
             TArray<float> Dry;
-            for (const auto& G:Grass) if (G.Mesh==K) { Spots.Add(G.At); Dry.Add(G.Dry); }
+            const FVector Pivot=ADniproDistrict::PivotShift(TuftMeshes[K]);
+            for (const auto& G:Grass) if (G.Mesh==K) { Spots.Add(G.At); Spots.Last().AddToTranslation(Origin-G.At.TransformVector(Pivot)); Dry.Add(G.Dry); }
             if (!Tuft && Spots.IsEmpty()) continue;
             if (!Tuft)
             {
@@ -518,9 +603,10 @@ void UStreetVerge::TickComponent(float DeltaTime,ELevelTick TickType,FActorCompo
                 Tuft->RegisterComponent();
             }
             Tuft->ClearInstances();
-            Tuft->SetWorldLocation(Origin);
-            Tuft->AddInstances(Spots,false,false);
+            Tuft->AddInstances(Spots,false,true);
             for (int32 N=0;N<Dry.Num();++N) Tuft->SetCustomDataValue(N,0,Dry[N],false);
+            // Without fresh bounds the whole component is culled as an empty box.
+            Tuft->UpdateBounds();
             Tuft->MarkRenderStateDirty();
             Tuft->SetVisibility(!Spots.IsEmpty());
         }

@@ -35,7 +35,13 @@ constexpr double WalkSpeed=1.87,JogSpeed=4.68;
 void Show(FNeighbour& N,bool Visible)
 {
     N.Active=Visible;
-    for (auto* Mesh:N.Parts) Mesh->SetVisibility(Visible && !N.Avatar);
+    // Hiding a mesh would build its buffers anew each time, up to half a million
+    // vertices. A jointed body that is away waits deep underground instead.
+    for (auto* Mesh:N.Parts)
+    {
+        Mesh->SetVisibility(!N.Avatar);
+        if (!Visible && !N.Avatar) Mesh->SetWorldLocation(FVector(0.,0.,-1.e6));
+    }
     if (N.Avatar) N.Avatar->SetActorHiddenInGame(!Visible);
     for (auto* Shoe:N.Shoes) Shoe->SetVisibility(Visible);
 }
@@ -561,7 +567,7 @@ bool ADniproPawn::PreparePeople()
 
 // The hero's body: on foot it stands on FootZ (jumps included); in a vehicle
 // it sits on the scooter or behind the wheel, hands on the bars or the rim.
-void ADniproPawn::PlaceHero()
+void ADniproPawn::PlaceHero(double Dt)
 {
     auto* Avatar=PlayerBody.Avatar;
     auto* Body=PlayerBody.Body;
@@ -574,8 +580,28 @@ void ADniproPawn::PlaceHero()
     if (!Anim) return;
     auto& G=Anim->Gait;
     const auto& Sim=State.Sim;
+    // From the old place to the new over about half a second, a little up
+    // and over the saddle.
+    Mount=FMath::Max(0.,Mount-Dt/.55);
+    auto Settle=[&](const FVector& Where,const FQuat& Turn)
+    {
+        const double T=1.-Mount,U=T*T*(3.-2.*T);
+        const FVector Over(0.,0.,Active==0?13.*std::sin(UE_PI*T):0.);
+        Avatar->SetActorLocationAndRotation(Mount>0.?FMath::Lerp(MountFrom.GetLocation(),Where,U)+Over:Where,
+            Mount>0.?FQuat::Slerp(MountFrom.GetRotation(),Turn,U):Turn);
+    };
+    const FQuat Facing=FRotator(0.,-90.-PlayerBody.BodyYaw,0.).Quaternion();
     if (Active<0)
     {
+        G.Sway=FVector2D::ZeroVector;
+        G.Tilt=0.f;
+        // The ground under each foot, where the last pose left it.
+        for (int32 Side=0;Side<2;++Side)
+        {
+            const FVector Foot=Body->GetBoneLocation(Side?TEXT("foot_r"):TEXT("foot_l"));
+            const double Level=City && !FootAir?City->GroundAt(FVector2D(Foot.X,Foot.Y))-FootZ*100.:0.;
+            G.Floor[Side]=FMath::Abs(Level)<32.?float(Level):0.f;
+        }
         G.Seated=0.f;
         G.Grip=0;
         G.Fit=false;
@@ -587,7 +613,12 @@ void ADniproPawn::PlaceHero()
         G.Brake=float(Dnipro::DriveSim::footBrake);
         G.Style=0;
         G.Down=Stagger>.35;
-        G.Look=false;
+        G.Shut=Stagger>.9;
+        // The head follows the view as far as a neck goes.
+        const double Glance=FMath::UnwindRadians(Sim.eye-Sim.yaw);
+        G.Look=!State.Aiming && Stagger<=0. && FMath::Abs(Glance)>.2 && FMath::Abs(Glance)<1.9;
+        G.LookAt=DniproSpace::Location(Sim.x+std::sin(Sim.eye)*12.,Sim.y+std::cos(Sim.eye)*12.,
+            FootZ+1.62+12.*FMath::Clamp(std::tan(CameraPose.pitch)+.2,-.3,.3));
         G.Arms=State.Weapon==1?2:1;
         G.Aim=State.Aiming;
         // The chest turns the pistol onto the point under the crosshair
@@ -604,14 +635,19 @@ void ADniproPawn::PlaceHero()
         G.Hit=float(HeroHit);
         G.HitHead=false;
         G.Crouch=false;
-        Avatar->SetActorLocationAndRotation(DniproSpace::Location(Sim.x,Sim.y,FootZ+.02),
-            FRotator(0,FMath::RadiansToDegrees(Sim.yaw)-90.-PlayerBody.BodyYaw,0));
+        // Running round a bend he tips into it.
+        const double Rate=Dt>1e-4?FMath::UnwindRadians(Sim.yaw-LastYaw)/Dt:0.;
+        LastYaw=Sim.yaw;
+        const double Tip=Sim.speed>2. && !FootAir?FMath::Clamp(.62*std::atan(Sim.speed*FMath::Clamp(Rate,-4.,4.)/9.81),-.19,.19):0.;
+        TurnLean+=(Tip-TurnLean)*(1.-std::exp(-7.*Dt));
+        Settle(DniproSpace::Location(Sim.x,Sim.y,FootZ+.02),
+            FRotator(0.,FMath::RadiansToDegrees(Sim.yaw),FMath::RadiansToDegrees(TurnLean)).Quaternion()*Facing);
         return;
     }
     const auto& V=Vehicles[Active];
     const bool Scooter=Active==0;
-    const FVector2D Ahead(std::sin(V.Heading),std::cos(V.Heading));
-    const FVector2D Right(Ahead.Y,-Ahead.X);
+    TurnLean=0.;
+    LastYaw=Sim.yaw;
     // The driver's hip point, heel and hands in the vehicle model (cm, +X
     // front, +Y right, +Z up; fleet.json, or typical for a small car).
     FVector Hip=V.SeatHip,Grip=V.SeatGrip;
@@ -631,9 +667,45 @@ void ADniproPawn::PlaceHero()
     G.Fit=true;
     G.Feet[0]=Local(Heel.X,Hip.Y-Feet,Heel.Y+9.);
     G.Feet[1]=Local(Heel.X,Hip.Y+Feet,Heel.Y+9.);
-    G.Hands[0]=Local(Grip.X,Hip.Y-Grip.Z,Grip.Y);
-    G.Hands[1]=Local(Grip.X,Hip.Y+Grip.Z,Grip.Y);
-    const FVector2D Seat=V.Position+Ahead*(Root.X*.01)+Right*(Root.Y*.01);
+    // The model of the scooter leans on its stand: its upright frame.
+    const FQuat Stand=Scooter?FRotator(0.,0.,-ScooterStand).Quaternion():FQuat::Identity;
+    if (Scooter)
+    {
+        // The hands turn with the bars about the steering head.
+        const FVector Head(55.5,0.,21.9);
+        const FQuat Bars(FVector(-.293,0.,.956),Sim.road);
+        for (int32 Side=0;Side<2;++Side)
+        {
+            const FVector At=Head+Bars.RotateVector(FVector(Grip.X,Side?Grip.Z:-Grip.Z,Grip.Y)-Head);
+            G.Hands[Side]=Local(At.X,At.Y,At.Z);
+        }
+        // Standing still he props it up with his left foot.
+        const double Down=1.-FMath::SmoothStep(0.,1.,V.Upright);
+        const FVector Ground=Stand.UnrotateVector(FVector(Hip.X+22.,-33.,9.));
+        G.Feet[0]=FMath::Lerp(G.Feet[0],Local(Ground.X,Ground.Y,Ground.Z),Down)+
+            FVector(5.,0.,7.)*std::sin(UE_PI*Down);
+    }
+    else
+    {
+        // The hands go round with the rim, as far as they go without letting go.
+        const double Turn=FMath::Clamp(Sim.road*4.2,-1.35,1.35);
+        const FVector Up(.42,0.,.9);
+        for (int32 Side=0;Side<2;++Side)
+        {
+            const double A=Side?Turn:Turn+UE_PI;
+            const FVector At=FVector(Grip.X,Hip.Y,Grip.Y)+
+                (FVector(0.,1.,0.)*std::cos(A)-Up*std::sin(A))*Grip.Z;
+            G.Hands[Side]=Local(At.X,At.Y,At.Z);
+        }
+    }
+    // The body gives way to the pushes of the drive, and on the scooter
+    // crouches a little with the wind.
+    const double Pull=FMath::Clamp(Sim.surge,-11.,7.),Push=FMath::Clamp(Sim.sway,-10.,10.);
+    G.Sway=Scooter?FVector2D(.03+.11*FMath::Min(1.,FMath::Abs(Sim.speed)/17.)-.013*Pull,
+                             -.22*Sim.lean+.075*(1.-V.Upright)):
+                   FVector2D(-.012*Pull,-.0125*Push);
+    G.Tilt=float(FMath::DegreesToRadians(V.Roll-(Scooter?ScooterStand:0.)));
+    G.Floor[0]=G.Floor[1]=0.f;
     G.Seated=1.f;
     G.Grip=Scooter?1:2;
     G.Arms=0;
@@ -643,9 +715,14 @@ void ADniproPawn::PlaceHero()
     G.Speed=0.f;
     G.Direction=0.f;
     G.Down=false;
-    G.Look=false;
-    Avatar->SetActorLocationAndRotation(DniproSpace::Location(Seat.X,Seat.Y,V.Height+Root.Z*.01),
-        FRotator(0,FMath::RadiansToDegrees(V.Heading)-90.-PlayerBody.BodyYaw,0));
+    // Eyes into the bend.
+    const double Glance=FMath::Clamp(Sim.road*1.5+FMath::UnwindRadians(Sim.eye-Sim.yaw)*(Sim.orbit!=0.?.6:0.),-1.1,1.1);
+    G.Look=true;
+    G.LookAt=DniproSpace::Location(V.Position.X+std::sin(V.Heading+Glance)*30.,V.Position.Y+std::cos(V.Heading+Glance)*30.,
+        V.Height+(Hip.Z+72.)*.01-.6);
+    // He sits on the sprung, leaning body.
+    const FTransform Frame=V.Body->GetComponentTransform();
+    Settle(Frame.TransformPosition(Stand.RotateVector(Root)),Frame.GetRotation()*Stand*Facing);
 }
 
 float ADniproPawn::Terrain(const FVector2D& At) const
@@ -663,6 +740,9 @@ float ADniproPawn::Terrain(const FVector2D& At) const
             Result=FMath::Min(Result,float(Lane.Loose+(.9-Lane.Loose)*Shoulder));
         }
     }
+    // Pavements, yards and slabs away from the carriageway.
+    const FVector Here=DniproSpace::Location(At.X,At.Y);
+    if (Result>.12f && City && City->HardAt(FVector2D(Here.X,Here.Y))) Result=.12f;
     return Result;
 }
 
@@ -684,7 +764,7 @@ void ADniproPawn::UpdateLife(double Dt,bool Jump)
         StreetLife::Advance(PlayerBody,Pace*Dt,StreetLife::Ease((Pace-1.65)/3.9),Dt);
         StreetLife::Pose(PlayerBody,Elapsed);
     }
-    PlaceHero();
+    PlaceHero(Dt);
     PlaceWeapon();
     StreetLife::HeroEye=PlayerBody.Avatar && !CameraPose.hide?
         DniproSpace::Location(Drive.x,Drive.y,(Active<0?FootZ:GroundM)+1.6):FVector::ZeroVector;

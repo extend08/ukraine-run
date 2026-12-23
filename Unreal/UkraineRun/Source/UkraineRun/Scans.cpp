@@ -7,6 +7,8 @@
 #include "DniproDistrict.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/MaterialInterface.h"
 #include "Dom/JsonObject.h"
 #if WITH_EDITOR
 #include "StaticMeshCompiler.h"
@@ -70,6 +72,22 @@ void ADniproDistrict::LoadScans()
     UE_LOG(LogTemp,Display,TEXT("DNIPRO_SCANS kinds=%d"),ScanKinds.Num());
 }
 
+FVector ADniproDistrict::PivotShift(const UStaticMesh* Mesh)
+{
+    const FBoxSphereBounds B=Mesh->GetBounds();
+    const bool Off=FMath::Abs(B.Origin.X)>B.BoxExtent.X || FMath::Abs(B.Origin.Y)>B.BoxExtent.Y;
+    return Off?FVector(B.Origin.X,B.Origin.Y,0.):FVector::ZeroVector;
+}
+
+void ADniproDistrict::KeepSharp(const UMaterialInterface* Material)
+{
+    if (!Material) return;
+    TArray<UTexture*> Maps;
+    Material->GetUsedTextures(Maps);
+    for (auto* Map:Maps)
+        if (auto* Flat=Cast<UTexture2D>(Map)) Flat->bForceMiplevelsToBeResident=true;
+}
+
 bool ADniproDistrict::PlaceScan(FName Kind,const FVector& At,double Yaw,FRandomStream& R,double Scale,bool Always)
 {
     if (!ScanBatch) return false;
@@ -81,7 +99,7 @@ bool ADniproDistrict::PlaceScan(FName Kind,const FVector& At,double Yaw,FRandomS
                        Spec->Tumble?R.FRandRange(-12.f,12.f):0.;
     const FRotator Rot(Pitch,FMath::RadiansToDegrees(Yaw),Spec->Tumble?R.FRandRange(-12.f,12.f):0.);
     auto& Set=ScanBatch->FindOrAdd(Mesh);
-    Set.At.Add(FTransform(Rot,At-FVector(0,0,(Spec->Sink-Spec->Lift)*S),FVector(S)));
+    Set.At.Add(FTransform(Rot,At-FVector(0,0,(Spec->Sink-Spec->Lift)*S)-Rot.RotateVector(PivotShift(Mesh)*S),FVector(S)));
     Set.Dry.Add(float(R.FRandRange(Spec->DryMin,Spec->DryMax)));
     Set.Cull=Spec->Cull;
     Set.Shadow=Spec->Shadow;

@@ -388,9 +388,23 @@ void ADniproPawn::Sync(bool Immediate,double Delta)
     CameraPose=Sim.camera(Delta,[this](double X,double Y,double Radius){
         return Walls.blocked(X,Y,Radius,true)||OccupiedSet(X,Y,Radius,true);
     });
+    if (ViewEase>0.)
+    {
+        // Getting on and off: the view glides over instead of cutting.
+        ViewEase=FMath::Max(0.,ViewEase-Delta/.5);
+        const double T=1.-ViewEase,U=T*T*(3.-2.*T);
+        auto& C=CameraPose;
+        C.x=FMath::Lerp(ViewFrom.x,C.x,U);
+        C.y=FMath::Lerp(ViewFrom.y,C.y,U);
+        C.height=FMath::Lerp(ViewFrom.height,C.height,U);
+        C.pitch=FMath::Lerp(ViewFrom.pitch,C.pitch,U);
+        C.fov=FMath::Lerp(ViewFrom.fov,C.fov,U);
+        C.yaw=ViewFrom.yaw+FMath::UnwindRadians(C.yaw-ViewFrom.yaw)*U;
+    }
     if (Immediate) for (const auto& V:Vehicles) { PositionBody(V); V.Body->SetVisibility(true); }
     Vehicles[0].Body->SetVisibility(Active!=0 || PlayerBody.Avatar!=nullptr);
     if (Active>0) Vehicles[Active].Body->SetVisibility(!CameraPose.hide);
+    PoseVehicles(Delta);   // before the driver, who sits on the sprung body
     Rider->SetVisibility(Active==0&&!CameraPose.hide&&!PlayerBody.Avatar);
     if (Active==0)
         Rider->SetWorldLocationAndRotation(Pos,FRotator(0,FMath::RadiansToDegrees(Sim.yaw),
@@ -422,7 +436,6 @@ void ADniproPawn::Sync(bool Immediate,double Delta)
         }
     }
     AnimateSet(Delta);
-    PoseVehicles(Delta);
     TickDamageScene(Delta);
 }
 
@@ -442,6 +455,9 @@ void ADniproPawn::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
     const auto& C=CameraPose;
     OutResult.Location=DniproSpace::Location(C.x,C.y,C.height+GroundM);
     OutResult.Rotation=FRotator(FMath::RadiansToDegrees(C.pitch),FMath::RadiansToDegrees(C.yaw),0);
+    // The view tips a little with the scooter, more so from the saddle.
+    if (Active==0 && State.Sim.mode<2) OutResult.Rotation.Roll+=FMath::RadiansToDegrees(State.Sim.lean)*(C.hide?.5:.14);
+    else if (Active>0 && C.hide) OutResult.Rotation.Roll+=Vehicles[Active].Roll*.5;
     if (!C.hide && State.Sim.mode==0) OutResult.Rotation.Pitch-=Active>0?1.1:2.5;
     if (Shake>0)
     {
@@ -455,6 +471,10 @@ void ADniproPawn::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
     auto& PP=OutResult.PostProcessSettings;
     PP.bOverride_AutoExposureBias=true;
     PP.AutoExposureBias=Golden?.11f:.045f;
+    PP.bOverride_AutoExposureMinBrightness=true;
+    PP.bOverride_AutoExposureMaxBrightness=true;
+    PP.AutoExposureMinBrightness=-10.f;
+    PP.AutoExposureMaxBrightness=Golden?20.f:.6f;
     PP.bOverride_AutoExposureSpeedUp=true;
     PP.bOverride_AutoExposureSpeedDown=true;
     PP.AutoExposureSpeedUp=5.f;
@@ -462,9 +482,8 @@ void ADniproPawn::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
     PP.bOverride_ColorGammaShadows=true;
     PP.ColorGammaShadows=FVector4(1.,1.013,1.03,1.035);
     PP.bOverride_ColorSaturation=true;
-    // Washed-out, cold and a little green: Soviet film stock, sodium lamps,
-    // a camcorder of the nineties.
-    PP.ColorSaturation=FVector4(1.,.965,.99,Golden?.8:.72);
+    // Slightly muted colour with a trace of green, as on old colour film.
+    PP.ColorSaturation=FVector4(1.,.965,.99,(Golden?.86:.87));
     PP.bOverride_ColorContrast=true;
     PP.ColorContrast=FVector4(1.,1.,1.,1.07);
     PP.bOverride_AmbientOcclusionIntensity=true;
@@ -476,7 +495,7 @@ void ADniproPawn::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
     PP.bOverride_AmbientOcclusionRadius=true;
     PP.AmbientOcclusionRadius=86.f;
     PP.bOverride_VignetteIntensity=true;
-    PP.VignetteIntensity=.34f;
+    PP.VignetteIntensity=Golden?.22f:.18f;
     PP.bOverride_BloomIntensity=true;
     PP.BloomIntensity=Golden?.21f:.09f;
     // Photographic response. Local exposure keeps sunlit plaster and the shade
@@ -491,15 +510,15 @@ void ADniproPawn::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
     PP.bOverride_FilmSlope=true;
     PP.FilmSlope=.86f;
     PP.bOverride_FilmToe=true;
-    PP.FilmToe=.56f;
+    PP.FilmToe=Golden?.53f:.5f;
     PP.bOverride_FilmShoulder=true;
     PP.FilmShoulder=.23f;
     PP.bOverride_WhiteTemp=true;
     PP.WhiteTemp=Golden?6350.f:6450.f;
     PP.bOverride_ColorGainShadows=true;
-    PP.ColorGainShadows=FVector4(.95,1.,.97,1.);
+    PP.ColorGainShadows=FMath::Lerp(FVector4(1.,1.,1.,1.),FVector4(.95,1.,.97,1.),.3f);
     PP.bOverride_ColorGainHighlights=true;
-    PP.ColorGainHighlights=FVector4(1.02,1.,.93,1.);
+    PP.ColorGainHighlights=FMath::Lerp(FVector4(1.,1.,1.,1.),FVector4(1.02,1.,.93,1.),.3f);
     // Lens and sensor: faint grain, a little fringe at the edges, short shutter.
     PP.bOverride_FilmGrainIntensity=true;
     PP.FilmGrainIntensity=.085f;
@@ -582,6 +601,10 @@ void ADniproPawn::Ride(int32 Index)
     {
         const bool Van=V.Name.Contains(TEXT("Фургон"));
         const bool Hatch=V.Name.Contains(TEXT("2109"));
+        // The Zhiguli, the W124 and the GAZelle push from behind, the Niva
+        // drives all four; the rest pull with the front wheels.
+        const bool Rear=V.Name.Contains(TEXT("2107")) || V.Name.Contains(TEXT("W124")) || Van || V.Name.Contains(TEXT("ГАЗель"));
+        Sim.drivetrain=V.Name.Contains(TEXT("2121"))?2:Rear?1:0;
         Sim.carTop=Van?21.8:Hatch?31.:27.5;
         Sim.carAccel=Van?3.8:Hatch?6.25:5.3;
         Sim.carBrake=Van?8.7:10.;
@@ -595,7 +618,7 @@ void ADniproPawn::Ride(int32 Index)
 void ADniproPawn::ChangeSeat(bool CarsOnly)
 {
     auto& Sim=State.Sim;
-    if (Active>=0 && std::abs(Sim.speed)>1.1) { Notify(TEXT("Спочатку зупинись")); return; }
+    if (Active>=0 && std::hypot(Sim.speed,Sim.slide)>1.1) { Notify(TEXT("Спочатку зупинись")); return; }
     if (Active>=0 && !CarsOnly)
     {
         const auto& V=Vehicles[Active];
@@ -605,6 +628,13 @@ void ADniproPawn::ChangeSeat(bool CarsOnly)
             const double D=(FMath::Abs(A)==90.?V.Width:V.Length)*.5+.68;
             const double X=Sim.x+D*std::sin(H),Y=Sim.y+D*std::cos(H);
             if (Busy(X,Y,.31,-1)) continue;
+            ViewFrom=CameraPose;
+            ViewEase=1.;
+            if (Active==0 && PlayerBody.Avatar)
+            {
+                MountFrom=PlayerBody.Avatar->GetActorTransform();
+                Mount=1.;
+            }
             Active=-1;
             Sim.ride=Sim.car=false;
             Sim.reset(X,Y,V.Heading);
@@ -634,6 +664,13 @@ void ADniproPawn::ChangeSeat(bool CarsOnly)
         if (Clear) { Best=D; Choice=I; }
     }
     if (Choice<0) { Notify(TEXT("Підійди ближче до транспорту")); return; }
+    ViewFrom=CameraPose;
+    ViewEase=1.;
+    if (Choice==0 && PlayerBody.Avatar)
+    {
+        MountFrom=PlayerBody.Avatar->GetActorTransform();
+        Mount=1.;
+    }
     Ride(Choice);
     Notify(State.VehicleName);
 }

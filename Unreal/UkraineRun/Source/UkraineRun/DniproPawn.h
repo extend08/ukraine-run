@@ -87,7 +87,12 @@ struct FDniproVehicle
     FVector2D Velocity=FVector2D::ZeroVector;
     FVector Contact=FVector::ZeroVector;
     double Spin=0,Damage=0,ImpactWait=0,Pitch=0,Roll=0,PitchRate=0,RollRate=0;
-    double WheelAngle=0,LastSpeed=0,BrakeTime=0;
+    double WheelAngle=0,RearAngle=0,LastSpeed=0,BrakeTime=0;
+    // Suspension: the body's height over its rest (cm) and each wheel's
+    // over V.Height (front left, front right, rear left, rear right).
+    double Heave=0,HeaveRate=0,Ride[4]={};
+    // The scooter: 0 on its side stand or the rider's foot, 1 balanced upright.
+    double Upright=0;
     double VentDelay=0;
     bool WallHit=false;
 };
@@ -145,6 +150,7 @@ private:
     float DriveWithDamage(double Delta,Dnipro::Input Keys);
     void ResetVehicleDamage();
     void PoseVehicles(double Delta);
+    void PoseScooter(double Delta);
     void DriveGame(double Dt,Dnipro::Input Keys);
     bool LoadDamageScene();
     void TickDamageScene(double Dt);
@@ -192,7 +198,14 @@ private:
     bool FootAir=false,JumpHeld=false;
     void Hop(double Dt,bool Jump);
     // The hero is one MetaHuman on foot, on the scooter and at the wheel.
-    void PlaceHero();
+    void PlaceHero(double Dt);
+    // The scooter's model leans on its side stand by this much (degrees).
+    static constexpr double ScooterStand=4.295;
+    // Getting on and off the scooter: the body and the view ease from where
+    // they were (Mount runs 1..0). TurnLean tips him into running turns.
+    double Mount=0,ViewEase=0,TurnLean=0,LastYaw=0;
+    FTransform MountFrom=FTransform::Identity;
+    Dnipro::Camera ViewFrom{};
     // Fights on foot (Combat.cpp): fists and a Makarov PM, damage, ragdolls,
     // panic, people hitting back and dogs going for him.
     UProceduralMeshComponent* Pistol=nullptr;

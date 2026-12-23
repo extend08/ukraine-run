@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "ProceduralMeshComponent.h"
+#include "Tasks/Task.h"
 #include "DniproDistrict.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -11,6 +12,7 @@ class UStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class UStaticMesh;
 class FJsonObject;
+struct FStreamableHandle;
 
 struct FDniproPart
 {
@@ -66,12 +68,17 @@ struct FDniproTile
     TArray<TWeakObjectPtr<UStaticMeshComponent>> LumenTrees;
     // Height of the walkable surface in 50 cm cells, from the tile geometry.
     TArray<float> Ground;
-    TWeakObjectPtr<UProceduralMeshComponent> Litter;
+    // The same cells: asphalt, slabs or concrete on top, not earth or grass.
+    TBitArray<> Hard;
+    // The litter comes in several pieces, so that no frame uploads it all.
+    TArray<TWeakObjectPtr<UProceduralMeshComponent>> Litter;
     // Scanned meshes placed with the litter, one instanced component per mesh.
     TArray<TWeakObjectPtr<UInstancedStaticMeshComponent>> Scans;
     TArray<FDniproFlora> Flora;
     TArray<FDniproSpot> Spots;
-    bool Invalid=false,EmptyGrove=false;
+    // Keeps the Lumen cells loading and in memory until they are placed.
+    TSharedPtr<FStreamableHandle> Cells;
+    bool Invalid=false,EmptyGrove=false,Sheltered=false,Littered=false;
 };
 
 struct FDniproScanKind
@@ -95,6 +102,19 @@ struct FDniproScanSet
     TArray<float> Dry;
     double Cull=16000.;
     bool Shadow=true;
+};
+
+// One layer of a tile, prepared off the game thread: reading and shaping the
+// geometry takes tens of milliseconds, which would show as a hitch on the move.
+struct FDniproStock
+{
+    enum class EKind : uint8 { City,Trees,Litter };
+    EKind Kind=EKind::City;
+    int32 Tile=INDEX_NONE;
+    TArray<FDniproPart> Parts;
+    TArray<float> Ground;
+    TBitArray<> Hard;
+    TMap<UStaticMesh*,FDniproScanSet> Batch;
 };
 
 namespace DniproSpace
@@ -127,6 +147,7 @@ class UKRAINERUN_API ADniproDistrict : public AActor
     GENERATED_BODY()
 public:
     ADniproDistrict();
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     bool Load(const FJsonObject& Data);
     void LightDistrict(bool Evening);
     void UpdateNeighborhood(const FVector& Center,bool Immediate);
@@ -136,6 +157,13 @@ public:
     UFUNCTION(CallInEditor,Category="Dnipro")
     void PreviewBAM();
     float GroundAt(const FVector2D& Point) const;
+    bool HardAt(const FVector2D& Point) const;
+    // Plant packs lay their variants out in a row around one origin, so a mesh
+    // may stand metres away from its own pivot. This is how far, in the plan.
+    static FVector PivotShift(const UStaticMesh* Mesh);
+    // Keep the full mips of a material that is always underfoot: the streamer
+    // cannot judge procedural meshes and leaves them blurred for seconds.
+    static void KeepSharp(const UMaterialInterface* Material);
     const TArray<FDniproDump>& DumpSites() const { return Dumps; }
 private:
     friend class ADniproPawn;
@@ -192,8 +220,20 @@ private:
     int32 GridW=0,GridH=0;
     int32 TileAt(const FVector2D& Point) const;
     void ReadNineties(const FJsonObject& Data);
-    void MapGround(FDniproTile& Tile);
-    UProceduralMeshComponent* Litter(FDniproTile& Tile);
+    void MapGround(const FDniproTile& Tile,FDniproStock& Stock) const;
+    void Litter(FDniproTile& Tile,FDniproStock& Stock);
+    // At most one stock is on its way. While it is, no tile comes or goes, so
+    // the worker can read them all.
+    TUniquePtr<FDniproStock> Stock;
+    UE::Tasks::FTask Preparing;
+    TArray<FDniproPart> Rest;
+    int32 RestTile=INDEX_NONE;
+    bool ReadModel(const FString& File,TArray<FDniproPart>& Parts) const;
+    void Prepare(FDniproStock& Out);
+    void Receive(FDniproStock& In);
+    void LayRest();
+    void DropLitter(FDniproTile& Tile);
+    void OrderShelter(FDniproTile& Tile);
     void LoadScans();
     void SpawnScans(FDniproTile& Tile,TMap<UStaticMesh*,FDniproScanSet>& Batch);
     void DropScans(FDniproTile& Tile);
@@ -212,5 +252,5 @@ private:
     void ShadeGrove(FDniproTile& Tile);
     void Plant(const FJsonObject& Data);
     UProceduralMeshComponent* Build(const TArray<FDniproPart>& Parts);
-    UProceduralMeshComponent* Grove(const FDniproTile& Tile);
+    void Grove(const FDniproTile& Tile,TArray<FDniproPart>& Parts) const;
 };

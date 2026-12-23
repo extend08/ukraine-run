@@ -10,6 +10,7 @@ struct FDniproPanels
 {
     TArray<FProcMeshSection> Original;
     UProceduralMeshComponent* Wheels[4]={};
+    UProceduralMeshComponent* Fork=nullptr;   // the scooter's bars, headlight and fork
     FVector Hubs[4]={};
     bool Refined=false;
 };
@@ -125,16 +126,82 @@ static void Archive(FDniproVehicle& V)
     V.Body->SetProcMeshSection(0,Body);
 }
 
+// The Honda Tact (scooter.dmesh) is one mesh modelled leaning on its side
+// stand. These runs of triangles are its wheels and everything that turns
+// with the bars; the rest of the bars' fittings are found by position.
+static const FVector TactAxle(0.,.9972,.0749);
+static const FVector TactHead=FVector(-.293,-.072,.953).GetSafeNormal();  // steering axis, up
+static const FVector TactHubs[2]={{55.5,-1.63,21.84},{-58.3,-1.63,21.84}};
+
+static void SplitScooter(FDniproVehicle& V)
+{
+    if (V.Panels) return;
+    V.Panels=MakeShared<FDniproPanels>();
+    auto& P=*V.Panels;
+    for (int32 I=0;I<V.Body->GetNumSections();++I) P.Original.Add(*V.Body->GetProcMeshSection(I));
+    if (P.Original.Num()!=4 || P.Original[0].ProcIndexBuffer.Num()!=6812*3 ||
+        P.Original[3].ProcIndexBuffer.Num()!=2306*3) return;
+    struct FRun { int32 Section,First,Count,Group; };
+    const FRun Runs[]={{0,0,1400,0},{0,3668,1400,1},{0,1400,1808,2},{0,3444,224,2},
+        {3,648,108,0},{3,1676,108,0},{3,540,108,1},{3,1568,108,1}};
+    for (int32 Group=0;Group<3;++Group)
+    {
+        P.Hubs[Group]=TactHubs[FMath::Min(Group,1)];
+        if (Group==2) P.Hubs[2]=TactHubs[0];
+        auto* Piece=NewObject<UProceduralMeshComponent>(V.Body->GetOwner(),NAME_None,RF_Transient);
+        Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Piece->SetCanEverAffectNavigation(false);
+        Piece->SetGenerateOverlapEvents(false);
+        (Group<2?P.Wheels[Group]:P.Fork)=Piece;
+    }
+    for (const int32 S:{0,3})
+    {
+        const auto& Source=P.Original[S];
+        FProcMeshSection Out[4];   // front wheel, rear wheel, bars, what stays
+        for (auto& Section:Out) Section.SectionLocalBox.Init();
+        for (int32 T=0;T*3+2<Source.ProcIndexBuffer.Num();++T)
+        {
+            FProcMeshVertex Corner[3];
+            for (int32 K=0;K<3;++K) Corner[K]=Source.ProcVertexBuffer[Source.ProcIndexBuffer[T*3+K]];
+            const FVector Mid=(Corner[0].Position+Corner[1].Position+Corner[2].Position)/3.;
+            int32 Group=S==3 && Mid.X>30. && Mid.Z>82.?2:3;
+            for (const auto& Run:Runs) if (Run.Section==S && T>=Run.First && T<Run.First+Run.Count) Group=Run.Group;
+            auto& Section=Out[Group];
+            for (auto& Vertex:Corner)
+            {
+                if (Group<3) Vertex.Position-=P.Hubs[Group];
+                Section.SectionLocalBox+=Vertex.Position;
+                Section.ProcIndexBuffer.Add(Section.ProcVertexBuffer.Add(Vertex));
+            }
+        }
+        for (int32 Group=0;Group<3;++Group)
+        {
+            auto* Piece=Group<2?P.Wheels[Group]:P.Fork;
+            const int32 Slot=S?1:0;
+            Piece->SetProcMeshSection(Slot,Out[Group]);
+            Piece->SetMaterial(Slot,V.Body->GetMaterial(S));
+        }
+        V.Body->SetProcMeshSection(S,Out[3]);
+    }
+    for (auto* Piece:{P.Wheels[0],P.Wheels[1],P.Fork})
+    {
+        Piece->SetupAttachment(V.Body);
+        Piece->RegisterComponent();
+    }
+}
+
 static void Restore(FDniproVehicle& V)
 {
     if (V.Panels)
     {
         for (auto* Wheel:V.Panels->Wheels) if (IsValid(Wheel)) Wheel->DestroyComponent();
+        if (IsValid(V.Panels->Fork)) V.Panels->Fork->DestroyComponent();
         for (int32 I=0;I<V.Panels->Original.Num();++I) V.Body->SetProcMeshSection(I,V.Panels->Original[I]);
         V.Panels.Reset();
     }
     V.Damage=V.ImpactWait=V.Spin=V.Roll=V.Pitch=V.PitchRate=V.RollRate=0;
-    V.VentDelay=V.BrakeTime=0.;
+    V.VentDelay=V.BrakeTime=V.Heave=V.HeaveRate=V.Upright=0.;
+    for (double& Wheel:V.Ride) Wheel=0.;
     V.Velocity=Vec::ZeroVector;
 }
 
@@ -283,9 +350,64 @@ void ADniproPawn::ResetVehicleDamage()
     Shake=0.;
 }
 
+// Small bumps the ground mesh does not show, in centimetres: patches and
+// seams in the asphalt, clods and holes off it.
+static double Bumps(double X,double Y,double Loose)
+{
+    const double Long=std::sin(X*.83+std::sin(Y*.37)*1.7)+std::sin(Y*.71-std::sin(X*.29)*2.1);
+    const double Short=std::sin(X*3.1+Y*1.3)*std::sin(Y*2.7-X*.9);
+    return Long*(.22+1.1*Loose)+Short*(.25+1.4*Loose);
+}
+
+// The scooter: it stands on its side stand or on the rider's foot, rises
+// upright as it sets off, leans into turns, dives on the brakes; the wheels
+// roll and the fork turns with the bars.
+void ADniproPawn::PoseScooter(double Delta)
+{
+    using namespace DniproCrash;
+    auto& V=Vehicles[0];
+    if (!V.Panels && Active!=0) return;
+    SplitScooter(V);
+    const auto& Sim=State.Sim;
+    const bool Rides=Active==0;
+    const double Speed=Rides?Sim.speed:0.;
+    V.Upright+=((Rides && FMath::Abs(Speed)>.7?1.:0.)-V.Upright)*(1.-std::exp(-5.*Delta));
+    const Vec Axis=Forward(V.Heading);
+    const double Loose=Rides?Terrain(V.Position):0.;
+    const double Shaken=FMath::Clamp(FMath::Abs(Speed)/5.,0.,1.);
+    double Under[2];
+    for (int32 K=0;K<2;++K)
+    {
+        const Vec At=V.Position+Axis*(TactHubs[K].X*.01);
+        const FVector Flat=DniproSpace::Location(At.X,At.Y);
+        const double Level=Rides && City?City->GroundAt(FVector2D(Flat.X,Flat.Y))-GroundM*100.:0.;
+        Under[K]=FMath::Clamp(Level,-22.,22.)+Bumps(At.X,At.Y,Loose)*Shaken;
+        V.Ride[K]+=(Under[K]-V.Ride[K])*(1.-std::exp(-26.*Delta));
+    }
+    const double Base=TactHubs[0].X-TactHubs[1].X;
+    const double Slope=FMath::RadiansToDegrees(std::atan2(V.Ride[0]-V.Ride[1],Base));
+    Spring(V.Pitch,V.PitchRate,Slope+(Rides?.26*FMath::Clamp(Sim.surge,-12.,7.):0.),Delta);
+    Spring(V.Heave,V.HeaveRate,.5*(V.Ride[0]+V.Ride[1]),Delta);
+    V.Heave=FMath::Clamp(V.Heave,-24.,24.);
+    V.Roll=ScooterStand*V.Upright+(Rides?FMath::RadiansToDegrees(Sim.lean):0.);
+    const FRotator Attitude(V.Pitch,FMath::RadiansToDegrees(V.Heading),V.Roll);
+    V.Body->SetWorldLocationAndRotation(DniproSpace::Location(V.Position.X,V.Position.Y,V.Height)+
+        FVector(0.,0.,V.Heave),Attitude);
+    auto& P=*V.Panels;
+    if (!P.Fork) return;
+    V.WheelAngle=std::remainder(V.WheelAngle+100.*Speed*Delta/TactHubs[0].Z,2.*UE_PI);
+    const FQuat Bars(TactHead,Rides?Sim.road:0.),Rolling(TactAxle,V.WheelAngle);
+    P.Fork->SetRelativeLocationAndRotation(TactHubs[0],Bars);
+    P.Wheels[0]->SetRelativeLocationAndRotation(TactHubs[0],Bars*Rolling);
+    P.Wheels[1]->SetRelativeLocationAndRotation(TactHubs[1],Rolling);
+    const bool Seen=V.Body->IsVisible();
+    for (auto* Piece:{P.Wheels[0],P.Wheels[1],P.Fork}) Piece->SetVisibility(Seen);
+}
+
 void ADniproPawn::PoseVehicles(double Delta)
 {
     using namespace DniproCrash;
+    PoseScooter(Delta);
     auto& Sim=State.Sim;
     Sim.damage=Active>0?Vehicles[Active].Damage:0.;
     for (int32 I=1;I<Vehicles.Num();++I)
@@ -296,11 +418,35 @@ void ADniproPawn::PoseVehicles(double Delta)
         const bool Driver=Active==I;
         const Vec Axis=Forward(V.Heading);
         const double Speed=Driver?Sim.speed:Dot(V.Velocity,Axis);
-        const double Accel=Delta>.0001?FMath::Clamp((Speed-V.LastSpeed)/Delta,-13.,9.):0.;
+        const double Accel=Driver?Sim.surge:Delta>.0001?FMath::Clamp((Speed-V.LastSpeed)/Delta,-13.,9.):0.;
         V.LastSpeed=Speed;
-        const double Lean=Driver?Sim.steer*FMath::Min(3.8,Speed*Speed*.038):0.;
-        Spring(V.Pitch,V.PitchRate,.142*Accel,Delta);
-        Spring(V.Roll,V.RollRate,-Lean,Delta);
+        // Each wheel follows the ground under it; the body rides on four
+        // springs over them, squats, dives and rolls with the tyre forces.
+        const bool Rolls=V.Panels->Wheels[0]!=nullptr;
+        const FVector* Hubs=V.Panels->Hubs;
+        const double Shaken=FMath::Clamp(FMath::Abs(Speed)/6.,0.,1.);
+        const double Loose=Driver?Terrain(V.Position):0.;
+        double Slope=0.,Tilt=0.,Lift=0.;
+        if (Rolls)
+        {
+            const Vec Side=Right(Axis);
+            for (int32 K=0;K<4;++K)
+            {
+                const Vec At=V.Position+Axis*(Hubs[K].X*.01)+Side*(Hubs[K].Y*.01);
+                const FVector Flat=DniproSpace::Location(At.X,At.Y);
+                const double Level=Driver && City?City->GroundAt(FVector2D(Flat.X,Flat.Y))-GroundM*100.:0.;
+                const double Goal=Driver?FMath::Clamp(Level,-20.,20.)+Bumps(At.X,At.Y,Loose)*Shaken:V.Ride[K];
+                V.Ride[K]+=(Goal-V.Ride[K])*(1.-std::exp(-28.*Delta));
+            }
+            const double Long=FMath::Max(100.,Hubs[0].X-Hubs[2].X),Wide=FMath::Max(80.,Hubs[1].Y-Hubs[0].Y);
+            Slope=FMath::RadiansToDegrees(std::atan2(.5*(V.Ride[0]+V.Ride[1]-V.Ride[2]-V.Ride[3]),Long));
+            Tilt=FMath::RadiansToDegrees(std::atan2(.5*(V.Ride[0]+V.Ride[2]-V.Ride[1]-V.Ride[3]),Wide));
+            Lift=.25*(V.Ride[0]+V.Ride[1]+V.Ride[2]+V.Ride[3]);
+        }
+        Spring(V.Pitch,V.PitchRate,Slope+.2*Accel,Delta);
+        Spring(V.Roll,V.RollRate,Tilt-(Driver?.46*FMath::Clamp(Sim.sway,-11.,11.):0.),Delta);
+        Spring(V.Heave,V.HeaveRate,Lift,Delta);
+        V.Heave=FMath::Clamp(V.Heave,Lift-7.,Lift+8.);
         const FVector Base=DniproSpace::Location(V.Position.X,V.Position.Y,V.Height);
         const double YawDeg=FMath::RadiansToDegrees(V.Heading);
         const FRotator Attitude(V.Pitch,YawDeg,V.Roll);
@@ -324,27 +470,34 @@ void ADniproPawn::PoseVehicles(double Delta)
         // Rotate the sprung body about the axle plane. The four unsprung
         // wheels keep their own positions and turn with road speed.
         const FVector Pivot(0.,0.,38.);
-        V.Body->SetWorldLocationAndRotation(Base+Pivot-Attitude.RotateVector(Pivot),Attitude);
-        if (!V.Panels->Wheels[0]) continue;
+        V.Body->SetWorldLocationAndRotation(Base+Pivot-Attitude.RotateVector(Pivot)+FVector(0.,0.,V.Heave),Attitude);
+        if (!Rolls) continue;
         V.WheelAngle=std::remainder(V.WheelAngle+100.*Speed*Delta/V.Panels->Hubs[0].Z,2.*UE_PI);
         const FQuat Bearing=FRotator(0.,YawDeg,0.).Quaternion();
         const FQuat Spin(FVector::RightVector,V.WheelAngle);
+        // The hand brake holds the rear wheels still while the car slides.
+        const bool Locked=Driver && Sim.brake && Sim.skid[1]>.6;
+        if (!Locked) V.RearAngle=std::remainder(V.RearAngle+100.*Speed*Delta/Hubs[0].Z,2.*UE_PI);
+        const FQuat RearSpin(FVector::RightVector,V.RearAngle);
         for (int32 K=0;K<4;++K)
         {
-            const double Steer=K<2 && Driver?Sim.steer*.49/(1.+.006*Speed*Speed):0.;
+            const double Steer=K<2 && Driver?Sim.road:0.;
             auto* Wheel=V.Panels->Wheels[K];
             Wheel->SetVisibility(V.Body->IsVisible());
-            Wheel->SetWorldLocationAndRotation(Base+Bearing.RotateVector(V.Panels->Hubs[K]),
-                Bearing*FQuat(FVector::UpVector,Steer)*Spin);
+            Wheel->SetWorldLocationAndRotation(Base+Bearing.RotateVector(Hubs[K])+FVector(0.,0.,V.Ride[K]),
+                Bearing*FQuat(FVector::UpVector,Steer)*(K<2?Spin:RearSpin));
         }
-        if (Driver && Sim.brake && FMath::Abs(Speed)>7.)
+        if (Driver && Delta>0.)
         {
-            const FVector Travel(Axis.Y,Axis.X,0.);
-            for (int32 K=2;K<4;++K)
+            // Sliding tyres smoke on asphalt and throw up the soft ground.
+            const Vec Going=Axis*Sim.speed+Right(Axis)*Sim.slide;
+            const FVector Travel(Going.Y*100.,Going.X*100.,0.);
+            for (int32 K=0;K<4;++K)
             {
-                const FVector Tyre=Base+Bearing.RotateVector(V.Panels->Hubs[K]);
-                Effects->TireTrail(FVector(Tyre.X,Tyre.Y,Base.Z),Travel*(100.*Speed),
-                    .47f,false,float(.48*Delta),Travel);
+                const double Slip=Sim.skid[K<2?0:1];
+                if (Slip<.3) continue;
+                const FVector Tyre=Base+Bearing.RotateVector(Hubs[K]);
+                Effects->TyreSmoke(FVector(Tyre.X,Tyre.Y,Base.Z+V.Ride[K]),Travel,float(Slip),float(Loose),float(Delta),K);
             }
         }
     }
@@ -403,7 +556,7 @@ float ADniproPawn::DriveWithDamage(double Delta,Dnipro::Input Keys)
     FImpact Hit;
     auto Record=[&](FDniproVehicle* Other,const Vec& Point,const Vec& Normal,const Vec& OtherSpeed)
     {
-        const Vec Velocity=Forward(Sim.yaw)*Sim.speed+Car.Velocity;
+        const Vec Velocity=Forward(Sim.yaw)*Sim.speed+Right(Forward(Sim.yaw))*Sim.slide+Car.Velocity;
         const double Closing=Dot(Velocity-OtherSpeed,Normal);
         if (Closing>Hit.Closing) Hit={Other,Point,Normal,Velocity,Closing};
     };
@@ -504,10 +657,14 @@ float ADniproPawn::DriveWithDamage(double Delta,Dnipro::Input Keys)
     Sim.speed=FMath::Clamp(Dot(After,Axis),-5.9,Sim.car?Sim.carTop:17.4);
     if (Active>0)
     {
-        Car.Velocity=Right(Axis)*FMath::Clamp(Dot(After,Right(Axis)),-8.,8.);
+        // The tyres take over the sideways shove and the spin from here.
+        Sim.slide=FMath::Clamp(Dot(After,Right(Axis)),-8.,8.);
+        Car.Velocity=Vec::ZeroVector;
         Crush(Car,Hit.Point,Hit.Normal,Loss);
         Sim.damage=Car.Damage;
         Shock(Car,Hit.Point,Change,.105);
+        Sim.spin=FMath::Clamp(Sim.spin+Car.Spin,-2.6,2.6);
+        Car.Spin=0.;
     }
     else Car.ImpactWait=.24;
     if (Hit.Closing>6.) Car.BrakeTime=.1+.32*Loss;

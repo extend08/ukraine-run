@@ -46,6 +46,7 @@ def master():
     m.set_editor_property('opacity_mask_clip_value', .42)
     m.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
     m.set_editor_property('used_with_instanced_static_meshes', True)
+    m.set_editor_property('used_with_nanite', True)
     m.set_editor_property('dithered_lod_transition', True)
 
     def node(cls, x, y, **props):

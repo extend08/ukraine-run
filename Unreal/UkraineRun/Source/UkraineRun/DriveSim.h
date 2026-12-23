@@ -36,6 +36,17 @@ struct DriveSim
     static constexpr double footBrake = 5.5; // on foot: speed decays as exp(-footBrake t) with no input
     double carLength = 4.13, carTop = 27.5, carAccel = 5.3, carTurn = .60, carBrake = 10;
     double damage = 0; // Restored from the selected vehicle on each seat change.
+    // Dynamics. slide is the body's speed to its own right (m/s), spin its yaw
+    // rate, clockwise (rad/s). The pawn sets grip from the ground under the
+    // wheels: 1 dry asphalt, about .6 grass and sand.
+    double slide = 0, spin = 0, grip = 1;
+    int drivetrain = 1;            // driven wheels: 0 front, 1 rear, 2 all
+    double surge = 0, sway = 0;    // acceleration forward and to the right (m/s2), for the suspension
+    double skid[2] = {};           // front and rear tyres: 0 rolling .. 1 sliding
+    double lean = 0;               // scooter: into the turn, right positive (radians)
+    double road = 0;               // angle of the front wheels, right positive (radians)
+    double rpm = 850;
+    int gear = 1;
 
     void reset(double east, double north, double heading)
     {
@@ -43,6 +54,9 @@ struct DriveSim
         y = north;
         yaw = heading;
         speed = steer = pedal = stopping = reverseWait = walkX = walkY = 0;
+        slide = spin = surge = sway = lean = road = shifting = skid[0] = skid[1] = 0;
+        rpm = 850;
+        gear = 1;
         damage = 0;
         brake = false;
         center();
@@ -142,7 +156,9 @@ struct DriveSim
         lastMode = mode;
         lastRear = rear;
         dt = std::clamp(dt, 0., .14);
-        const double base = ride ? yaw : walkEye;
+        // In a slide the driver looks where the car is going, not at its nose.
+        const double drift = car && speed > 4 ? .42 * std::atan2(slide, speed) : 0.;
+        const double base = ride ? yaw + drift : walkEye;
         const double rate = (top ? 8.5 : car ? 10.5 : 12.5) * follow;
         // Only chassis rotation is damped. Mouse movement is immediate.
         if (first || !ride || snap) bearing = base;
@@ -193,7 +209,7 @@ struct DriveSim
     }
 
 private:
-    double pedal = 0, stopping = 0, reverseWait = 0, hold = 0;
+    double pedal = 0, stopping = 0, reverseWait = 0, hold = 0, shifting = 0;
     double walkEye = 0, walkX = 0, walkY = 0;
     double bearing = 0, pace = 0, lens = 1, clearance = 1, lastX = 0, lastY = 0;
     int pin = 0, lastMode = -1;
@@ -261,40 +277,41 @@ private:
         stopping += ((brake ? 1. : 0.) - stopping) * ease(input.stop ? 23 : 16, dt);
         if (std::abs(pedal) < .002) pedal = 0;
 
-        double turn;
         if (car)
         {
-            if (brake) speed = slow(speed, dt * carBrake * (1.-.21*damage) * (input.stop ? 1.36 : 1.) * stopping);
-            else
-            {
-                const double top = carTop * (1.-.65*damage);
-                const double fraction = velocity / top;
-                const double power = pedal > 0 ? carAccel * (1.-.74*damage) * (1 - .55 * fraction * fraction) : 3.85;
-                const double loss = (1. - std::abs(pedal)) * (.88 + .0042 * velocity * velocity);
-                speed = std::clamp(slow(speed + dt * pedal * power, loss * dt), -6.6, top);
-            }
-            const double lock = linear * carTurn * (1.-.24*damage) / (1 + .007 * velocity * velocity);
-            const double yawRate = speed * std::tan(lock) / (carLength * .59);
-            const double grip = (std::min)(1.46, 13.8 / (std::max)(1., velocity));
-            turn = grip * std::tanh(yawRate / grip) * dt;
+            // Tyre forces are stiff: a few finer steps inside this one.
+            constexpr int fine = 4;
+            for (int i = 0; i < fine; ++i) tyres(dt / fine, input, linear);
+            shift(dt, pedal);
         }
         else
         {
+            const double before = speed;
             if (!brake) speed += dt * pedal * (pedal > 0 ? 5.45 : 3.4);
             const double loss = brake ? stopping * (input.stop ? 14.6 : 9.5)
                                       : (1 - std::abs(pedal)) * 1.47 + .016 * speed * speed;
             speed = std::clamp(slow(speed, loss * dt), -3.1, 17.4);
-            turn = linear * dt * std::tanh(speed / 2.82) * 1.71 / (1. + .00345 * velocity * velocity);
+            // Two wheels turn by leaning, as far as the tyres hold.
+            const double wanted = linear * std::tanh(speed / 2.82) * 1.71 / (1. + .00345 * velocity * velocity);
+            const double most = 8.2 * grip / (std::max)(1., velocity);
+            spin = most * std::tanh(wanted / most);
+            slide = 0;
+            surge += ((speed - before) / dt - surge) * ease(12, dt);
+            sway = speed * spin;
+            // Bars far over when crawling, barely off centre at speed.
+            road += (linear * .56 / (1. + .055 * speed * speed) - road) * ease(14, dt);
+            lean += (std::clamp(std::atan(sway / 9.81), -.72, .72) - lean) * ease(7.5, dt);
         }
         if (brake && speed == 0) pedal = 0;
-        if (speed == 0) return;
-        const double heading = turn == 0 ? yaw : angle(yaw + turn);
-        const double distance = speed * dt;
+        if (speed == 0 && slide == 0 && spin == 0) return;
+        const double heading = spin == 0 ? yaw : angle(yaw + spin * dt);
+        const double course = heading + (slide == 0 ? 0. : std::atan2(slide, speed));
+        const double distance = (slide == 0 ? speed : std::hypot(speed, slide)) * dt;
         auto attempt = [&](double deflection)
         {
             const double travel = distance * std::cos(deflection);
-            const double px = x + travel * std::sin(heading + deflection);
-            const double py = y + travel * std::cos(heading + deflection);
+            const double px = x + travel * std::sin(course + deflection);
+            const double py = y + travel * std::cos(course + deflection);
             if (!canMove(px, py, heading)) return false;
             x = px;
             y = py;
@@ -309,11 +326,132 @@ private:
             if (attempt(offset) || attempt(-offset))
             {
                 speed *= std::exp(-dt * offset * 4.4);
+                slide *= std::exp(-dt * 14);
+                spin *= std::exp(-dt * 9);
                 return;
             }
         }
-        speed = pedal = 0;
+        speed = pedal = slide = spin = 0;
         brake = true;
+    }
+
+    // A car on four tyres seen as two axles. Forces are per unit of mass. Each
+    // axle holds at most its share of the weight times the grip, and what the
+    // engine or the brakes take of that is missing sideways. Weight moves to
+    // the back under power and to the front under braking.
+    void tyres(double dt, const Input& input, double linear)
+    {
+        constexpr double g = 9.81, centre = .5;
+        const double base = carLength * .59;
+        const double share = drivetrain == 0 ? .59 : .52; // of the weight on the front axle at rest
+        const double fore = base * (1 - share), aft = base * share;
+        const double velocity = std::abs(speed), total = std::hypot(speed, slide);
+        const double transfer = std::clamp(surge * centre / base, -.3 * g, .3 * g);
+        const double limit[2] = {grip * (g * share - transfer), 1.1 * grip * (g * (1 - share) + transfer)};
+
+        // Full lock when parking, and at speed just past the angle at which the
+        // front tyres hold best. In a slide the wheel turns into it by itself,
+        // as a driver's hands would.
+        const double most = (std::min)(1., (base * g * grip / (std::max)(1., velocity * velocity) + .14) / carTurn);
+        double wheel = linear * carTurn * most * (1. - .24 * damage);
+        if (speed > 3) wheel += .72 * std::atan2(slide - aft * spin, speed);
+        wheel = std::clamp(wheel, -carTurn, carTurn);
+        road += (wheel - road) * ease(22, dt);
+        const double sn = std::sin(wheel), cs = std::cos(wheel);
+
+        // Along the car: engine or brakes on each axle, positive forward.
+        double drive[2] = {}, stop = 0;
+        const bool locked = input.stop && total > .4;
+        if (brake)
+        {
+            // Brakes only ever slow it down: nothing at rest, forward in reverse.
+            const double way = speed > 0 ? 1. : speed < 0 ? -1. : 0.;
+            const double force = way * carBrake * (1. - .21 * damage) * stopping;
+            // The hand brake locks the rear wheels and only leans on the front ones.
+            drive[0] = -(input.stop ? .42 : .64) * force;
+            drive[1] = input.stop ? 0. : -.36 * force;
+            if (input.stop && !locked) stop = std::abs(force);
+        }
+        else
+        {
+            const double top = carTop * (1. - .65 * damage), fraction = velocity / top;
+            const double power = pedal > 0 ? carAccel * (1. - .74 * damage) * (1 - .55 * fraction * fraction) *
+                                             (shifting > 0 ? .12 : 1.) * (velocity > top ? 0. : 1.) : 3.85;
+            const double part = drivetrain == 0 ? 1. : drivetrain == 1 ? 0. : .5;
+            drive[0] = pedal * power * part;
+            drive[1] = pedal * power * (1 - part);
+            stop = (1. - std::abs(pedal)) * (.88 + .0042 * velocity * velocity);
+        }
+        stop += (1. - grip) * 1.9; // soft ground drags at the wheels
+        double side[2] = {};
+        for (int i = 0; i < 2; ++i)
+        {
+            const double across = i ? slide - aft * spin : slide + fore * spin;
+            const double along = i ? speed : speed * cs + across * sn;
+            const double cross = i ? across : across * cs - speed * sn;
+            const double slip = std::atan2(cross, std::abs(along) + .6);
+            const double asked = std::abs(drive[i]) / (std::max)(.1, limit[i]);
+            double over = std::clamp((std::abs(slip) - .15) / .22, 0., 1.);
+            if (asked > .96)
+            {
+                // Spinning or locked wheels give a little less than rolling ones.
+                over = (std::max)(over, std::clamp((asked - .96) * 2.5, 0., 1.));
+                drive[i] *= .93 / asked;
+            }
+            // Power costs less side grip than braking does: these engines pull
+            // harder than the real ones, and the tail should stay in hand.
+            const double left = std::sqrt((std::max)(.05, 1. - std::pow((std::min)(1., asked * (brake ? 1. : .62)), 2)));
+            side[i] = -limit[i] * left * std::sin(1.35 * std::atan(12.5 * slip));
+            if (i && locked)
+            {
+                const double drag = (std::max)(.4, std::hypot(speed, across));
+                drive[i] = -.74 * limit[i] * speed / drag;
+                side[i] = -.74 * limit[i] * across / drag;
+                over = 1;
+            }
+            const double shown = over * std::clamp((total - 2.) / 3., 0., 1.);
+            skid[i] += (shown - skid[i]) * ease(18, dt);
+        }
+        const double pull = side[0] * cs + drive[0] * sn;
+        const double ahead = drive[0] * cs + drive[1] - side[0] * sn, right = pull + side[1];
+        const bool forward = speed > 0, backward = speed < 0;
+        speed += (ahead + slide * spin) * dt;
+        if (brake && ((forward && speed < 0) || (backward && speed > 0))) speed = 0;
+        speed = (std::max)(slow(speed, stop * dt), -6.6);
+        slide += (right - speed * spin) * dt;
+        spin += (fore * pull - aft * side[1]) / (1.18 * fore * aft) * dt;
+
+        // Walking pace and below: the wheels simply roll where they point.
+        const double crawl = 1. - std::clamp((total - 1.2) / 2.6, 0., 1.);
+        if (crawl > 0)
+        {
+            const double rate = speed * std::tan(wheel) / base, settle = crawl * ease(26, dt);
+            spin += (rate - spin) * settle;
+            slide += (aft * rate - slide) * settle;
+            if (speed == 0 && std::abs(slide) < .04 && std::abs(spin) < .03) slide = spin = 0;
+        }
+        surge += (ahead - (velocity > .05 ? std::copysign(stop, speed) : 0.) - surge) * ease(13, dt);
+        sway += (right - sway) * ease(13, dt);
+        if (speed == 0) surge *= std::exp(-9 * dt);
+    }
+
+    // Four gears by themselves: later under full throttle, down for a kick.
+    void shift(double dt, double throttle)
+    {
+        constexpr double red[] = {.30, .52, .77, 1.06}; // road speed at the red line, of the top speed
+        const double share = std::abs(speed) / carTop, foot = (std::max)(0., throttle);
+        shifting = (std::max)(0., shifting - dt);
+        if (speed <= .5) gear = 1;
+        else if (shifting == 0)
+        {
+            if (gear < 4 && share / red[gear-1] > .60 + .32 * foot) { ++gear; shifting = .24; }
+            else if (gear > 1 && share / red[gear-2] < .40 + .28 * foot) { --gear; shifting = .16; }
+        }
+        const double turning = speed < 0 ? share / .2 : share / red[gear-1];
+        const double slip = gear == 1 ? .34 * std::abs(throttle) : 0.; // the clutch while setting off
+        const double free = skid[drivetrain == 0 ? 0 : 1] * foot * .25;
+        const double target = 850 + 4950 * std::clamp((std::max)(turning, slip) + free, 0., 1.05);
+        rpm += (target - rpm) * ease(shifting > 0 ? 8 : 15, dt);
     }
 };
 }

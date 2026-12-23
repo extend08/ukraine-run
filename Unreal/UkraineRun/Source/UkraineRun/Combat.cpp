@@ -352,6 +352,7 @@ void ADniproPawn::Kill(FNeighbour& N,FVector Point,FVector Push)
 {
     N.Dead=true;
     N.Health=0.;
+    if (auto* Anim=N.Body?Cast<UDniproHeroAnim>(N.Body->GetAnimInstance()):nullptr) Anim->Gait.Shut=true;
     N.Mood=0;
     N.Flee=0.;
     N.Pace=0.;
